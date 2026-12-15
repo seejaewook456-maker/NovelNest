@@ -12,7 +12,9 @@ public class EpisodeBriefResponseDto {
     private final int episodeNumber;
     private final String title;
 
-    private EpisodeBriefResponseDto(Long id, int episodeNumber, String title) {
+    // Repository의 JPQL 생성자 표현식(select new ...)에서 직접 호출되도록 public으로 둔다.
+    // — DB에서 id/번호/제목 컬럼만 SELECT해 본문(content)을 아예 읽지 않기 위함.
+    public EpisodeBriefResponseDto(Long id, int episodeNumber, String title) {
         this.id = id;
         this.episodeNumber = episodeNumber;
         this.title = title;

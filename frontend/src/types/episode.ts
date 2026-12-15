@@ -16,6 +16,26 @@ export interface EpisodeBrief {
   title: string;
 }
 
+// 회차 관리 목록(서버 사이드 페이지네이션)의 항목 타입 — 본문(content) 없이 목록 표시에 필요한 정보만 가진다.
+export interface EpisodeListItem {
+  id: number;
+  episodeNumber: number;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// 백엔드 공통 페이지 응답(PageResponseDto). page는 0부터 시작한다(화면에는 +1 해서 표시).
+export interface PageResponse<T> {
+  content: T[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  first: boolean;
+  last: boolean;
+}
+
 export interface EpisodeCreateRequest {
   title: string;
   episodeNumber: number;
