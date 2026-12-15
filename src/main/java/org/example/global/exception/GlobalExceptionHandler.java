@@ -15,6 +15,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.NoHandlerFoundException;
@@ -72,6 +73,14 @@ public class GlobalExceptionHandler {
         log.warn("[MissingParameter] parameter={}", e.getParameterName());
         return ResponseEntity.badRequest()
                 .body(ApiResponse.fail(ErrorCode.MISSING_PARAMETER.getCode(), e.getMessage()));
+    }
+
+    // 쿼리 파라미터/경로 변수 타입 불일치 (예: ?page=abc) — 처리하지 않으면 500으로 떨어지므로 400으로 응답한다.
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse> handleMethodArgumentTypeMismatchException(MethodArgumentTypeMismatchException e) {
+        log.warn("[TypeMismatch] parameter={}", e.getName());
+        return ResponseEntity.badRequest()
+                .body(ApiResponse.fail(ErrorCode.INVALID_INPUT.getCode(), "'" + e.getName() + "' 값의 형식이 올바르지 않습니다."));
     }
 
     // 잘못된 JSON / Enum 형식

@@ -270,11 +270,71 @@ Authorization: Bearer {accessToken}
 
 > 모든 회차 API는 `Authorization: Bearer {accessToken}` 헤더가 필요합니다.
 
-### 회차 목록 조회
+### 회차 목록 페이지 조회 (회차 관리 목록)
 
 ```
-GET /api/episodes?novelId={novelId}
+GET /api/novels/{novelId}/episodes/paged?page=0&size=8
 ```
+
+- `page`: 0부터 시작 (기본 0, 음수 불가) — 화면의 1페이지 = `page=0`
+- `size`: 1~50 (기본 8)
+- 최신 회차(회차 번호 내림차순)부터 반환하며, **본문(content)은 포함하지 않는다**
+- 잘못된 page/size → 400, 다른 사용자의 작품 → 403
+
+**Response (200)**
+```json
+{
+  "success": true,
+  "code": "OK",
+  "message": "회차 목록 페이지 조회 성공",
+  "data": {
+    "content": [
+      { "id": 120, "episodeNumber": 120, "title": "120화 제목", "createdAt": "2026-12-15T12:00:00", "updatedAt": "2026-12-15T13:00:00" }
+    ],
+    "page": 0,
+    "size": 8,
+    "totalElements": 120,
+    "totalPages": 15,
+    "first": true,
+    "last": false
+  }
+}
+```
+
+---
+
+### 이전 회차 목록 조회 (간략)
+
+```
+GET /api/novels/{novelId}/episodes/brief?beforeEpisodeNumber=120
+```
+
+- `beforeEpisodeNumber`(선택, 1 이상): 이 번호보다 앞선 회차만 반환. 생략하면 전체 회차
+- 회차 번호 오름차순, 페이지 제한 없음, `id`/`episodeNumber`/`title`만 반환
+
+**Response (200)**
+```json
+{
+  "message": "회차 목록 간략 조회 성공",
+  "data": [
+    { "id": 1, "episodeNumber": 1, "title": "1화 제목" },
+    { "id": 2, "episodeNumber": 2, "title": "2화 제목" }
+  ]
+}
+```
+
+본문은 회차 선택 시 `GET /api/episodes/{episodeId}`(회차 상세 조회)로 받는다.
+
+---
+
+### 회차 목록 전체 조회 (Deprecated)
+
+```
+GET /api/novels/{novelId}/episodes
+```
+
+전체 회차를 **본문 포함**, 회차 번호 오름차순으로 반환한다. 배포 시점 차이에 따른 하위 호환을 위해서만
+유지되며 새 화면에서는 사용하지 않는다. 자세한 내용은 [docs/EPISODE_PAGINATION.md](docs/EPISODE_PAGINATION.md).
 
 **Response (200)**
 ```json
