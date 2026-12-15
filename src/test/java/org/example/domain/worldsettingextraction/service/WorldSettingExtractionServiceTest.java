@@ -14,7 +14,10 @@ import org.example.domain.worldsetting.entity.WorldSettingCategory;
 import org.example.domain.worldsetting.repository.WorldSettingRepository;
 import org.example.domain.worldsettingextraction.dto.WorldSettingCandidateDto;
 import org.example.domain.worldsettingextraction.dto.WorldSettingExtractionResponseDto;
+import org.example.global.ai.exception.AiExtractionFailedException;
+import org.example.global.ai.service.AiExtractionExecutor;
 import org.example.global.ai.service.OpenAiService;
+import org.example.global.exception.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,6 +29,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
@@ -52,7 +56,7 @@ class WorldSettingExtractionServiceTest {
     @BeforeEach
     void setUp() {
         service = new WorldSettingExtractionService(episodeRepository, worldSettingRepository, userRepository,
-                openAiService, new ObjectMapper(), aiUsageService, aiRateLimitService);
+                openAiService, new ObjectMapper(), new AiExtractionExecutor(aiRateLimitService, aiUsageService));
 
         User owner = User.builder().email(EMAIL).password("encoded").nickname("작가").provider(Provider.LOCAL).build();
         ReflectionTestUtils.setField(owner, "id", 1L);
@@ -282,5 +286,73 @@ class WorldSettingExtractionServiceTest {
         assertThat(res.getCandidates().get(0).getTitle()).isEqualTo("북부 요새");
         verify(worldSettingRepository, never()).save(any());
         assertThat(magic.getContent()).isEqualTo(EXISTING_CONTENT);
+    }
+
+    // ── 파싱 실패 처리 ─────────────────────────────────────────────
+
+    private void assertExtractionFails(String aiResponse, ErrorCode expectedCode) {
+        given(openAiService.generateText(anyString(), anyString())).willReturn(aiResponse);
+        assertThatThrownBy(() -> service.extractWorldSettings(EMAIL, 100L))
+                .isInstanceOf(AiExtractionFailedException.class)
+                .satisfies(e -> {
+                    assertThat(((AiExtractionFailedException) e).getErrorCode()).isEqualTo(expectedCode);
+                    assertThat(e.getMessage()).isEqualTo(expectedCode.getMessage());
+                });
+        verify(aiUsageService).release(any());
+    }
+
+    @Test
+    void 괄호_복구로도_읽을_수_없는_JSON은_파싱_실패로_처리된다() {
+        assertExtractionFails("[{\"title\":\"북부 요새\" \"content\":}]", ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void 중간에_잘린_JSON은_파싱_실패로_처리된다() {
+        // 괄호 복구가 닫는 괄호를 붙여도 문자열이 열린 채 끝나 읽을 수 없다
+        assertExtractionFails("[{\"category\":\"PLACE\",\"title\":\"북부 요", ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void 신규_설정에_내용이_없으면_응답_전체를_실패로_처리한다() {
+        assertExtractionFails("[{\"category\":\"PLACE\",\"title\":\"북부 요새\",\"content\":\"국경의 요새\"}," +
+                "{\"category\":\"ITEM\",\"title\":\"봉인검\",\"isExistingSetting\":false}]",
+                ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void 신규_설정에_제목이_없으면_파싱_실패로_처리된다() {
+        assertExtractionFails("[{\"category\":\"PLACE\",\"content\":\"국경의 요새\"}]", ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void 배열이_아닌_응답은_파싱_실패로_처리된다() {
+        assertExtractionFails("{\"result\":[]}", ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void OpenAI_호출_실패는_AI_요청_실패로_처리된다() {
+        given(openAiService.generateText(anyString(), anyString()))
+                .willThrow(new IllegalArgumentException("AI 요약 생성 중 오류가 발생했습니다: Read timed out"));
+
+        assertThatThrownBy(() -> service.extractWorldSettings(EMAIL, 100L))
+                .isInstanceOf(AiExtractionFailedException.class)
+                .hasMessage(ErrorCode.AI_REQUEST_FAILED.getMessage());
+        verify(aiUsageService).release(any());
+    }
+
+    @Test
+    void 정상적인_빈_결과는_실패가_아니며_이용권을_해제하지_않는다() {
+        WorldSettingExtractionResponseDto res = extractWith("[]");
+
+        assertThat(res.getTotalCount()).isZero();
+        verify(aiUsageService, never()).release(any());
+    }
+
+    @Test
+    void 신규_설정의_분류가_없으면_ETC로_채운다() {
+        WorldSettingExtractionResponseDto res = extractWith(
+                "[{\"title\":\"북부 요새\",\"content\":\"국경의 요새\",\"isExistingSetting\":false}]");
+
+        assertThat(res.getCandidates().get(0).getCategory()).isEqualTo(WorldSettingCategory.ETC);
     }
 }

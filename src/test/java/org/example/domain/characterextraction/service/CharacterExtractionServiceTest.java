@@ -2,6 +2,7 @@ package org.example.domain.characterextraction.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.domain.airatelimit.service.AiRateLimitService;
+import org.example.domain.aiusage.enums.AiFeatureType;
 import org.example.domain.aiusage.service.AiUsageService;
 import org.example.domain.character.entity.Character;
 import org.example.domain.character.repository.CharacterRepository;
@@ -13,7 +14,10 @@ import org.example.domain.novel.entity.Novel;
 import org.example.domain.user.entity.Provider;
 import org.example.domain.user.entity.User;
 import org.example.domain.user.repository.UserRepository;
+import org.example.global.ai.exception.AiExtractionFailedException;
+import org.example.global.ai.service.AiExtractionExecutor;
 import org.example.global.ai.service.OpenAiService;
+import org.example.global.exception.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -53,7 +57,7 @@ class CharacterExtractionServiceTest {
     @BeforeEach
     void setUp() {
         service = new CharacterExtractionService(episodeRepository, characterRepository, userRepository,
-                openAiService, new ObjectMapper(), aiUsageService, aiRateLimitService);
+                openAiService, new ObjectMapper(), new AiExtractionExecutor(aiRateLimitService, aiUsageService));
 
         User owner = User.builder().email(EMAIL).password("encoded").nickname("작가").provider(Provider.LOCAL).build();
         ReflectionTestUtils.setField(owner, "id", 1L);
@@ -153,12 +157,100 @@ class CharacterExtractionServiceTest {
         assertThat(res.getCandidates().get(0).getName()).isEqualTo("레아");
     }
 
+    // ── 파싱 실패 처리 ─────────────────────────────────────────────
+
+    // 파싱/AI 호출 실패 시: 사용자용 안전한 오류(코드·안내 문구)로 바뀌고, 예약한 이용권은 해제된다
+    private void assertExtractionFails(String aiResponse, ErrorCode expectedCode) {
+        given(openAiService.generateText(anyString(), anyString())).willReturn(aiResponse);
+        assertFailure(expectedCode);
+    }
+
+    private void assertFailure(ErrorCode expectedCode) {
+        assertThatThrownBy(() -> service.extractCharacters(EMAIL, 100L))
+                .isInstanceOf(AiExtractionFailedException.class)
+                .satisfies(e -> {
+                    assertThat(((AiExtractionFailedException) e).getErrorCode()).isEqualTo(expectedCode);
+                    // 내부 정보(Jackson 메시지·클래스명·AI 응답 일부)가 아닌 고정 안내 문구만 담긴다
+                    assertThat(e.getMessage()).isEqualTo(expectedCode.getMessage());
+                });
+        verify(aiUsageService).release(any());
+    }
+
     @Test
     void AI_응답_파싱_실패는_변경사항_없음이_아니라_오류로_처리된다() {
-        given(openAiService.generateText(anyString(), anyString())).willReturn("JSON 아님");
+        assertExtractionFails("JSON 아님", ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
 
-        assertThatThrownBy(() -> service.extractCharacters(EMAIL, 100L))
-                .isInstanceOf(IllegalArgumentException.class);
+    @Test
+    void 중간에_잘린_JSON은_파싱_실패로_처리된다() {
+        assertExtractionFails("[{\"name\":\"레아\",\"age\":2", ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void 필드_타입이_잘못되면_파싱_실패로_처리된다() {
+        assertExtractionFails("[{\"name\":\"레아\",\"age\":\"스무 살\",\"isExistingCharacter\":false}]",
+                ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void 배열이_아닌_객체_응답은_파싱_실패로_처리된다() {
+        assertExtractionFails("{\"name\":\"레아\"}", ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void JSON_null_응답은_파싱_실패로_처리된다() {
+        assertExtractionFails("null", ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void 빈_응답은_파싱_실패로_처리된다() {
+        assertExtractionFails("   ", ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void 신규_인물의_이름이_없으면_응답_전체를_실패로_처리한다() {
+        // 앞의 정상 후보만 일부 보여주지 않고 전체를 실패로 처리한다
+        assertExtractionFails("[{\"name\":\"레아\",\"isExistingCharacter\":false}," +
+                "{\"name\":\" \",\"isExistingCharacter\":false}]", ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void 배열에_null_항목이_있으면_파싱_실패로_처리된다() {
+        assertExtractionFails("[null]", ErrorCode.AI_RESPONSE_PARSE_FAILED);
+    }
+
+    @Test
+    void 기존_인물로_매칭된_후보에_이름이_없으면_DB의_이름으로_채운다() {
+        CharacterExtractionResponseDto res = extractWith(
+                "[{\"isExistingCharacter\":true,\"matchedCharacterId\":5," +
+                "\"newInsights\":{\"personality\":[\"다정함\"]}}]");
+
+        assertThat(res.getCandidates().get(0).getName()).isEqualTo("이안");
+    }
+
+    @Test
+    void OpenAI_호출_실패는_내부_메시지_없이_AI_요청_실패로_처리된다() {
+        given(openAiService.generateText(anyString(), anyString()))
+                .willThrow(new IllegalArgumentException("AI 요약 생성 중 오류가 발생했습니다: 401 Unauthorized sk-..."));
+
+        assertFailure(ErrorCode.AI_REQUEST_FAILED);
+    }
+
+    @Test
+    void 정상적인_빈_결과는_실패가_아니며_이용권을_해제하지_않는다() {
+        CharacterExtractionResponseDto res = extractWith("[]");
+
+        assertThat(res.getTotalCount()).isZero();
+        verify(aiUsageService).reserve(1L, AiFeatureType.CHARACTER_EXTRACTION);
+        verify(aiUsageService, never()).release(any());
+    }
+
+    @Test
+    void 코드블록으로_감싼_빈_결과도_정상_빈_결과로_처리된다() {
+        CharacterExtractionResponseDto res = extractWith("```json\n[]\n```");
+
+        assertThat(res.getCandidates()).isEmpty();
+        verify(aiUsageService, never()).release(any());
     }
 
     @Test

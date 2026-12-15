@@ -19,11 +19,14 @@ export class NetworkError extends Error {}
 // 호출부가 메시지 문자열 비교 없이 특정 상황을 안전하게 분기할 수 있게 한다.
 export class ApiError extends Error {
   code?: string;
+  // 실패 응답에 함께 온 부가 정보(예: AI 추출 실패 시 { usageRestored }) — 없으면 undefined
+  data?: unknown;
 
-  constructor(message: string, code?: string) {
+  constructor(message: string, code?: string, data?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -164,7 +167,7 @@ export const fetchWithAuth = async <T>(
   }
 
   if (!res.ok) {
-    const error = new ApiError(json.message || '요청 처리 중 오류가 발생했습니다.', json.code);
+    const error = new ApiError(json.message || '요청 처리 중 오류가 발생했습니다.', json.code, json.data);
     // 400/401/403/404 등은 예상 가능한 비즈니스 오류이므로 수집하지 않고, 500 이상만 수집한다.
     if (res.status >= 500) {
       captureApiError(error, { feature: deriveFeatureTag(path), path, method, status: res.status });

@@ -718,7 +718,23 @@ Authorization: Bearer {accessToken}
 - 3차: 프론트(`lib/extractionFilter.ts`)가 렌더링 전 한 번 더 걸러낸다.
 - 남은 후보가 0개면 검토 페이지로 이동하지 않고 회차 상세 화면에
   "새롭게 발견되거나 변경된 등장인물 정보가 없습니다." 안내를 표시한다.
-  (AI 호출 실패·파싱 실패 등 오류는 기존처럼 `error-message`로 표시 — "변경사항 없음"으로 처리하지 않음)
+  (AI 호출 실패·파싱 실패 등 오류는 "변경사항 없음"으로 처리하지 않음 — 아래 실패 응답 참고)
+
+**실패 응답 (등장인물·세계관 추출 공통, 2026-12-15~)** — 자세한 내용: [docs/AI_EXTRACTION_FAILURE.md](docs/AI_EXTRACTION_FAILURE.md)
+
+| code | HTTP | 의미 |
+|---|---|---|
+| `AI_RESPONSE_PARSE_FAILED` | 500 | AI 응답 파싱·검증 실패 — 다시 실행 가능 |
+| `AI_REQUEST_FAILED` | 500 | OpenAI 호출 실패(타임아웃 등) — 다시 실행 가능 |
+| `AI_EXTRACTION_IN_PROGRESS` | 409 | 같은 회차의 같은 추출이 이미 진행 중 |
+| `AI_DAILY_FEATURE_LIMIT_EXCEEDED` | 429 | 오늘 이용권 소진(기존) |
+
+```json
+{ "success": false, "code": "AI_RESPONSE_PARSE_FAILED",
+  "message": "AI 추출 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요.",
+  "data": { "usageRestored": true } }
+```
+`data.usageRestored`가 `true`면 이번 요청의 이용권은 차감되지 않았다(성공한 요청만 1회 차감).
 
 ---
 

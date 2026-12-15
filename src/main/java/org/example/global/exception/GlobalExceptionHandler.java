@@ -3,6 +3,7 @@ package org.example.global.exception;
 import io.sentry.Sentry;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.example.global.ai.exception.AiExtractionFailedException;
 import org.example.global.common.ApiResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -35,6 +36,17 @@ public class GlobalExceptionHandler {
         log.warn("[BusinessException] code={}, message={}", errorCode.getCode(), e.getMessage());
         return ResponseEntity.status(errorCode.getStatus())
                 .body(ApiResponse.fail(errorCode.getCode(), e.getMessage()));
+    }
+
+    // AI 추출 실패(파싱 실패·AI 호출 실패) — BusinessException의 하위 타입이라 이 핸들러가 우선 적용된다.
+    // 안내 문구(ErrorCode 메시지)와 함께 이용권 복구 여부(usageRestored)를 data로 내려,
+    // 프론트엔드가 실제로 복구된 경우에만 "이용권이 차감되지 않았습니다"를 표시할 수 있게 한다.
+    @ExceptionHandler(AiExtractionFailedException.class)
+    public ResponseEntity<ApiResponse> handleAiExtractionFailedException(AiExtractionFailedException e) {
+        ErrorCode errorCode = e.getErrorCode();
+        log.warn("[AiExtractionFailed] code={}, usageRestored={}", errorCode.getCode(), e.isUsageRestored());
+        return ResponseEntity.status(errorCode.getStatus())
+                .body(ApiResponse.fail(errorCode.getCode(), e.getMessage(), Map.of("usageRestored", e.isUsageRestored())));
     }
 
     // @Valid / @Validated 검증 실패 — 필드별 에러 목록 반환

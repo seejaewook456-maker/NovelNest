@@ -5,9 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.example.domain.airatelimit.service.AiRateLimitService;
 import org.example.domain.aiusage.enums.AiFeatureType;
-import org.example.domain.aiusage.service.AiUsageService;
 import org.example.domain.character.dto.CharacterResponseDto;
 import org.example.domain.character.entity.Character;
 import org.example.domain.character.repository.CharacterRepository;
@@ -19,6 +17,8 @@ import org.example.domain.episode.repository.EpisodeRepository;
 import org.example.domain.novel.entity.Novel;
 import org.example.domain.user.entity.User;
 import org.example.domain.user.repository.UserRepository;
+import org.example.global.ai.exception.AiExtractionFailure;
+import org.example.global.ai.service.AiExtractionExecutor;
 import org.example.global.ai.service.OpenAiService;
 import org.example.global.ai.util.ExtractionChangeDetector;
 import org.springframework.stereotype.Service;
@@ -64,8 +64,7 @@ public class CharacterExtractionService {
     private final UserRepository userRepository;
     private final OpenAiService openAiService;
     private final ObjectMapper objectMapper;
-    private final AiUsageService aiUsageService;
-    private final AiRateLimitService aiRateLimitService;
+    private final AiExtractionExecutor aiExtractionExecutor;
 
     @Transactional(readOnly = true)
     public CharacterExtractionResponseDto extractCharacters(String email, Long episodeId) {
@@ -79,16 +78,24 @@ public class CharacterExtractionService {
 
         // OpenAI 호출 — DB 저장 없음
         String input = buildInput(episode, novel, existingCharacters);
-        // 분당 Rate Limit → 하루 사용량 제한 순으로 검사한 뒤에만 OpenAI를 호출한다.
-        // (이 메서드는 readOnly 트랜잭션이지만 두 검사 모두 REQUIRES_NEW로 독립 커밋되므로 문제없다.)
-        aiRateLimitService.checkAndRecord(user.getId());
-        aiUsageService.checkAndIncrement(user.getId(), AiFeatureType.CHARACTER_EXTRACTION);
-        String aiResponse = openAiService.generateText(EXTRACTION_INSTRUCTIONS, input);
+        // 중복 실행 확인 → 분당 Rate Limit → 이용권 1회 예약 → AI 호출·파싱·검증 순으로 실행한다.
+        // 어느 단계에서든 정상 결과를 만들지 못하면 실행기가 예약한 이용권을 되돌린다(성공 시에만 1회 차감).
+        // (이 메서드는 readOnly 트랜잭션이지만 Rate Limit/예약/해제는 모두 REQUIRES_NEW로 독립 커밋된다.)
+        return aiExtractionExecutor.execute(AiFeatureType.CHARACTER_EXTRACTION, user.getId(), novel.getId(), episodeId,
+                () -> buildResult(episode, existingCharacters, requestAi(input), user.getId()));
+    }
+
+    // AI 응답 → 검증된 추출 결과. 파싱·검증에 실패하면 AiExtractionFailure를 던지며, 이때 부분 결과는 응답되지 않는다.
+    // 정상적인 "빈 결과"([])는 실패가 아니라 후보 0개짜리 성공 결과로 처리된다.
+    private CharacterExtractionResponseDto buildResult(Episode episode, List<Character> existingCharacters,
+                                                       String aiResponse, Long userId) {
         List<CharacterCandidateDto> candidates = parseJson(aiResponse);
 
         // matchedCharacterId로 기존 Character를 조회해 existingCharacter 필드 보강
         Map<Long, Character> characterMap = existingCharacters.stream()
                 .collect(Collectors.toMap(Character::getId, c -> c));
+
+        validateCandidates(candidates, characterMap);
 
         // 변경사항이 있는 후보만 담는다 — 기존 인물이 새 정보 없이 다시 등장한 경우는 제외
         List<CharacterCandidateDto> result = new ArrayList<>();
@@ -108,9 +115,42 @@ public class CharacterExtractionService {
         }
 
         log.info("Character extraction complete. episodeId={}, candidateCount={}, excludedCount={}, userId={}",
-                episodeId, result.size(), candidates.size() - result.size(), user.getId());
+                episode.getId(), result.size(), candidates.size() - result.size(), userId);
         String episodeTitle = episode.getEpisodeNumber() + "화 - " + episode.getTitle();
         return new CharacterExtractionResponseDto(episodeTitle, result.size(), result);
+    }
+
+    // OpenAI 호출 실패(타임아웃·연결 실패·5xx 등)를 추출 실패 신호로 바꾼다.
+    // OpenAiService의 예외 메시지에는 외부 API 오류 원문이 들어 있을 수 있어 사용자에게 그대로 보내지 않는다
+    // (원본 예외는 OpenAiService에서 이미 로그·Sentry로 기록된다).
+    private String requestAi(String input) {
+        try {
+            return openAiService.generateText(EXTRACTION_INSTRUCTIONS, input);
+        } catch (RuntimeException e) {
+            throw AiExtractionFailure.aiCallFailed(e);
+        }
+    }
+
+    // 필수 필드 검증 — 하나라도 잘못되면 응답 전체를 실패로 처리한다(일부만 정상 결과로 보여주지 않음).
+    // 이름은 화면과 저장의 기준값이므로 필수다. 단, 기존 인물로 매칭된 후보에 이름이 빠졌다면
+    // 실제 DB의 인물 이름으로 채운다(매칭 ID로 대상이 확정되므로 안전하다).
+    private void validateCandidates(List<CharacterCandidateDto> candidates, Map<Long, Character> characterMap) {
+        for (int i = 0; i < candidates.size(); i++) {
+            CharacterCandidateDto candidate = candidates.get(i);
+            if (candidate == null) {
+                throw AiExtractionFailure.missingField("[" + i + "]");
+            }
+            if (candidate.getName() == null || candidate.getName().isBlank()) {
+                Character matched = Boolean.TRUE.equals(candidate.getIsExistingCharacter())
+                        && candidate.getMatchedCharacterId() != null
+                        ? characterMap.get(candidate.getMatchedCharacterId())
+                        : null;
+                if (matched == null) {
+                    throw AiExtractionFailure.missingField("[" + i + "].name");
+                }
+                candidate.setName(matched.getName());
+            }
+        }
     }
 
     // 기존 인물 후보의 newInsights에서 이미 DB에 있는 내용을 제거하고,
@@ -205,23 +245,31 @@ public class CharacterExtractionService {
     }
 
     // OpenAI 응답 텍스트 → List<CharacterCandidateDto> 파싱
+    // 실패하면 AiExtractionFailure(분류·위치만 포함)를 던진다 — Jackson 메시지에는 AI 응답 일부가 인용되므로
+    // 사용자 응답·로그 어디에도 메시지 원문을 쓰지 않는다.
     private List<CharacterCandidateDto> parseJson(String jsonText) {
         if (jsonText == null || jsonText.isBlank()) {
-            throw new IllegalArgumentException("AI 응답이 비어 있습니다. 다시 시도해 주세요.");
+            throw AiExtractionFailure.emptyResponse();
         }
 
         // AI가 마크다운 코드블록(```json ... ```)을 포함하는 경우 제거
         String cleaned = jsonText.replaceAll("(?s)```json\\s*|```\\s*", "").trim();
 
+        List<CharacterCandidateDto> candidates;
         try {
             // AI가 대사를 인용하며 JSON에서 허용되지 않는 이스케이프(\' 등)를 쓰는 경우가 있어,
             // 이 응답을 읽을 때만 "백슬래시 뒤 임의 문자"를 허용한다 (\' → '). 공용 ObjectMapper 설정은 바꾸지 않는다.
-            return objectMapper.readerFor(new TypeReference<List<CharacterCandidateDto>>() {})
+            candidates = objectMapper.readerFor(new TypeReference<List<CharacterCandidateDto>>() {})
                     .with(JsonReadFeature.ALLOW_BACKSLASH_ESCAPING_ANY_CHARACTER)
                     .readValue(cleaned);
         } catch (Exception e) {
-            throw new IllegalArgumentException("AI 응답 파싱에 실패했습니다. 다시 시도해 주세요. 원인: " + e.getMessage());
+            throw AiExtractionFailure.fromParseException(e);
         }
+        // "null"처럼 JSON으로는 읽히지만 배열이 아닌 응답
+        if (candidates == null) {
+            throw AiExtractionFailure.structureMismatch("root=null");
+        }
+        return candidates;
     }
 
     private User findUserByEmail(String email) {
