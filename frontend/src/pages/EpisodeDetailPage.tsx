@@ -14,6 +14,8 @@ import { ANALYTICS_EVENTS } from '../constants/analyticsEvents';
 import { useAiDailyUsage } from '../hooks/useAiDailyUsage';
 import AiUsageHint from '../components/AiUsageHint';
 import AiUsageRechargeNote from '../components/AiUsageRechargeNote';
+import ExtractionFailureNotice from '../components/ExtractionFailureNotice';
+import { toExtractionFailure, type ExtractionFailure } from '../lib/extractionFailure';
 import type { Episode } from '../types/episode';
 import type { EpisodeSummary } from '../types/episodeSummary';
 import type { Character } from '../types/character';
@@ -73,12 +75,18 @@ export default function EpisodeDetailPage() {
 
   const [extractionLoading, setExtractionLoading] = useState(false);
   const [extractionError, setExtractionError] = useState('');
+  // 다시 실행으로 해결 가능한 추출 실패(파싱 실패·AI 호출 실패) 안내
+  const [extractionFailure, setExtractionFailure] = useState<ExtractionFailure | null>(null);
+  // 상태 반영(리렌더) 전에 연달아 들어온 클릭까지 막기 위한 진행 중 표시
+  const extractingRef = useRef(false);
   // 추출은 성공했지만 새롭게 발견되거나 변경된 항목이 없을 때 보여줄 안내 문구 (오류와 구분)
   const [extractionNotice, setExtractionNotice] = useState('');
   const [episodeCharacters, setEpisodeCharacters] = useState<Character[]>([]);
 
   const [wsExtractionLoading, setWsExtractionLoading] = useState(false);
   const [wsExtractionError, setWsExtractionError] = useState('');
+  const [wsExtractionFailure, setWsExtractionFailure] = useState<ExtractionFailure | null>(null);
+  const wsExtractingRef = useRef(false);
   const [wsExtractionNotice, setWsExtractionNotice] = useState('');
   const [episodeWorldSettings, setEpisodeWorldSettings] = useState<WorldSetting[]>([]);
 
@@ -170,10 +178,14 @@ export default function EpisodeDetailPage() {
     }
   };
 
+  // "다시 실행"도 같은 핸들러를 호출한다 — 같은 회차(episode.id)로 동일한 조건의 추출을 한 번 더 요청한다.
+  // 자동 재시도는 하지 않는다(사용자가 직접 누를 때만 OpenAI를 다시 호출).
   const handleExtractCharacters = async () => {
-    if (!episode) return;
+    if (!episode || extractingRef.current) return;
+    extractingRef.current = true;
     setExtractionLoading(true);
     setExtractionError('');
+    setExtractionFailure(null);
     setExtractionNotice('');
     try {
       const result = await extractCharacters(episode.id);
@@ -191,16 +203,27 @@ export default function EpisodeDetailPage() {
         state: { candidates, novelId: episode.novelId, episodeId: episode.id, episodeTitle: result.episodeTitle },
       });
     } catch (err) {
-      setExtractionError(err instanceof Error ? err.message : '등장인물 추출 실패');
+      // 파싱 실패 등 다시 실행할 수 있는 실패는 전용 안내로, 그 외(이용권 소진 등)는 기존처럼 메시지로 보여준다
+      const failure = toExtractionFailure(err);
+      if (failure) {
+        setExtractionFailure(failure);
+      } else {
+        setExtractionError(err instanceof Error ? err.message : '등장인물 추출 실패');
+      }
       setExtractionLoading(false);
+      // 화면의 남은 횟수는 항상 서버 실제값으로 다시 맞춘다(실패 시 복구된 값이 그대로 반영됨)
       void refetchAiUsage();
+    } finally {
+      extractingRef.current = false;
     }
   };
 
   const handleExtractWorldSettings = async () => {
-    if (!episode) return;
+    if (!episode || wsExtractingRef.current) return;
+    wsExtractingRef.current = true;
     setWsExtractionLoading(true);
     setWsExtractionError('');
+    setWsExtractionFailure(null);
     setWsExtractionNotice('');
     try {
       const result = await extractWorldSettings(episode.id);
@@ -217,9 +240,16 @@ export default function EpisodeDetailPage() {
         state: { candidates, novelId: episode.novelId, episodeId: episode.id, episodeTitle: result.episodeTitle },
       });
     } catch (err) {
-      setWsExtractionError(err instanceof Error ? err.message : '세계관 추출 실패');
+      const failure = toExtractionFailure(err);
+      if (failure) {
+        setWsExtractionFailure(failure);
+      } else {
+        setWsExtractionError(err instanceof Error ? err.message : '세계관 추출 실패');
+      }
       setWsExtractionLoading(false);
       void refetchAiUsage();
+    } finally {
+      wsExtractingRef.current = false;
     }
   };
 
@@ -655,6 +685,13 @@ export default function EpisodeDetailPage() {
               depletedMessage="오늘 이용 가능한 횟수를 모두 사용했습니다."
             />
             {extractionError && <p className="error-message">{extractionError}</p>}
+            {extractionFailure && (
+              <ExtractionFailureNotice
+                failure={extractionFailure}
+                onRetry={handleExtractCharacters}
+                retryDisabled={extractionLoading || !canRunCharacterExtraction}
+              />
+            )}
             {extractionNotice && <p className="summary-empty">{extractionNotice}</p>}
             {episodeCharacters.length > 0 ? (
               // 등장인물 이름/역할은 사용자·AI가 작성한 콘텐츠이므로 세션 리플레이에서 마스킹한다
@@ -695,6 +732,13 @@ export default function EpisodeDetailPage() {
               depletedMessage="오늘 이용 가능한 횟수를 모두 사용했습니다."
             />
             {wsExtractionError && <p className="error-message">{wsExtractionError}</p>}
+            {wsExtractionFailure && (
+              <ExtractionFailureNotice
+                failure={wsExtractionFailure}
+                onRetry={handleExtractWorldSettings}
+                retryDisabled={wsExtractionLoading || !canRunWorldviewExtraction}
+              />
+            )}
             {wsExtractionNotice && <p className="summary-empty">{wsExtractionNotice}</p>}
             {episodeWorldSettings.length > 0 ? (
               // 세계관 설정 제목/카테고리는 사용자·AI가 작성한 콘텐츠이므로 세션 리플레이에서 마스킹한다

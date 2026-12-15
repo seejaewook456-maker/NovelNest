@@ -75,6 +75,18 @@ public enum ErrorCode {
     AI_RATE_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "AI_RATE_LIMIT_EXCEEDED",
             "AI 요청이 너무 많습니다. 잠시 후 다시 시도해주세요."),
 
+    // AI 추출(등장인물/세계관) 실패 — AiExtractionExecutor 참고.
+    // 사용자 요청의 잘못이 아니라 서버 측(외부 AI 응답 처리) 실패이므로 외부 서비스 실패인 EMAIL_SEND_FAILED와 같이
+    // 500을 사용한다(502/504는 리버스 프록시가 자체 오류 페이지로 응답 본문을 바꿀 수 있어 피한다).
+    // 메시지는 사용자에게 그대로 보여주는 안내문이며, 내부 예외 메시지·AI 응답 원문은 절대 담지 않는다.
+    AI_RESPONSE_PARSE_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "AI_RESPONSE_PARSE_FAILED",
+            "AI 추출 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요."),
+    AI_REQUEST_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "AI_REQUEST_FAILED",
+            "AI 서버와 통신하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요."),
+    // 같은 회차에 대한 같은 추출이 아직 처리 중인데 다시 요청한 경우(중복 클릭·다른 탭 등)
+    AI_EXTRACTION_IN_PROGRESS(HttpStatus.CONFLICT, "AI_EXTRACTION_IN_PROGRESS",
+            "이미 같은 추출이 진행 중입니다. 완료된 후 다시 실행해 주세요."),
+
     // 서버 오류
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_SERVER_ERROR", "서버 오류가 발생했습니다.");
 

@@ -6,9 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.example.domain.airatelimit.service.AiRateLimitService;
 import org.example.domain.aiusage.enums.AiFeatureType;
-import org.example.domain.aiusage.service.AiUsageService;
 import org.example.domain.episode.entity.Episode;
 import org.example.domain.episode.repository.EpisodeRepository;
 import org.example.domain.novel.entity.Novel;
@@ -19,7 +17,10 @@ import org.example.domain.worldsetting.entity.WorldSetting;
 import org.example.domain.worldsetting.repository.WorldSettingRepository;
 import org.example.domain.worldsettingextraction.dto.WorldSettingCandidateDto;
 import org.example.domain.worldsettingextraction.dto.WorldSettingExtractionResponseDto;
+import org.example.domain.worldsetting.entity.WorldSettingCategory;
 import org.example.domain.worldsettingextraction.dto.WorldSettingNewInsightsDto;
+import org.example.global.ai.exception.AiExtractionFailure;
+import org.example.global.ai.service.AiExtractionExecutor;
 import org.example.global.ai.service.OpenAiService;
 import org.example.global.ai.util.AiJsonRepair;
 import org.example.global.ai.util.ExtractionChangeDetector;
@@ -121,8 +122,7 @@ public class WorldSettingExtractionService {
     private final UserRepository userRepository;
     private final OpenAiService openAiService;
     private final ObjectMapper objectMapper;
-    private final AiUsageService aiUsageService;
-    private final AiRateLimitService aiRateLimitService;
+    private final AiExtractionExecutor aiExtractionExecutor;
 
     @Transactional(readOnly = true)
     public WorldSettingExtractionResponseDto extractWorldSettings(String email, Long episodeId) {
@@ -136,36 +136,41 @@ public class WorldSettingExtractionService {
 
         // OpenAI 호출 — DB 저장 없음
         String input = buildInput(episode, novel, existingSettings);
-        // 분당 Rate Limit → 하루 사용량 제한 순으로 검사한 뒤에만 OpenAI를 호출한다.
-        aiRateLimitService.checkAndRecord(user.getId());
-        aiUsageService.checkAndIncrement(user.getId(), AiFeatureType.WORLDVIEW_EXTRACTION);
-        String aiResponse = openAiService.generateText(EXTRACTION_INSTRUCTIONS, input);
+        // 중복 실행 확인 → 분당 Rate Limit → 이용권 1회 예약 → AI 호출·파싱·검증 순으로 실행한다.
+        // 어느 단계에서든 정상 결과를 만들지 못하면 실행기가 예약한 이용권을 되돌린다(성공 시에만 1회 차감).
+        return aiExtractionExecutor.execute(AiFeatureType.WORLDVIEW_EXTRACTION, user.getId(), novel.getId(), episodeId,
+                () -> buildResult(episode, existingSettings, requestAi(input), user.getId()));
+    }
+
+    // AI 응답 → 검증된 추출 결과. 파싱·검증에 실패하면 AiExtractionFailure를 던지며, 이때 부분 결과는 응답되지 않는다.
+    // 정상적인 "빈 결과"([])는 실패가 아니라 후보 0개짜리 성공 결과로 처리된다.
+    private WorldSettingExtractionResponseDto buildResult(Episode episode, List<WorldSetting> existingSettings,
+                                                          String aiResponse, Long userId) {
         List<WorldSettingCandidateDto> candidates = parseJson(aiResponse);
 
         // matchedWorldSettingId로 기존 WorldSetting을 조회해 existingWorldSetting 필드 보강
         Map<Long, WorldSetting> settingMap = existingSettings.stream()
                 .collect(Collectors.toMap(WorldSetting::getId, s -> s));
 
+        validateCandidates(candidates, settingMap);
+
         // 변경사항이 있는 후보만 담는다 — 기존 설정이 새 정보 없이 다시 언급된 경우는 제외
         List<WorldSettingCandidateDto> result = new ArrayList<>();
         for (WorldSettingCandidateDto candidate : candidates) {
-            if (Boolean.TRUE.equals(candidate.getIsExistingSetting())
-                    && candidate.getMatchedWorldSettingId() != null) {
-                WorldSetting matched = settingMap.get(candidate.getMatchedWorldSettingId());
-                if (matched != null) {
-                    // AI가 규칙을 어기고 기존 내용을 반복했을 수 있으므로 서버에서 한 번 더 걸러낸다
-                    if (!removeAlreadyKnownInsights(candidate, matched)) {
-                        continue;
-                    }
-                    candidate.setExistingWorldSetting(WorldSettingResponseDto.from(matched));
-                    // 기존 설정의 제목/분류는 보강 대상이 아니므로 AI 값 대신 DB 값을 그대로 쓴다
-                    candidate.setTitle(matched.getTitle());
-                    candidate.setCategory(matched.getCategory());
-                    // AI가 통합한 최종 설명을 검증해 쓰고, 검증에 실패하면 기존 방식(이어 붙이기)으로 대체한다
-                    candidate.setContent(resolveIntegratedContent(candidate, matched));
-                    result.add(candidate);
+            WorldSetting matched = findMatched(candidate, settingMap);
+            if (matched != null) {
+                // AI가 규칙을 어기고 기존 내용을 반복했을 수 있으므로 서버에서 한 번 더 걸러낸다
+                if (!removeAlreadyKnownInsights(candidate, matched)) {
                     continue;
                 }
+                candidate.setExistingWorldSetting(WorldSettingResponseDto.from(matched));
+                // 기존 설정의 제목/분류는 보강 대상이 아니므로 AI 값 대신 DB 값을 그대로 쓴다
+                candidate.setTitle(matched.getTitle());
+                candidate.setCategory(matched.getCategory());
+                // AI가 통합한 최종 설명을 검증해 쓰고, 검증에 실패하면 기존 방식(이어 붙이기)으로 대체한다
+                candidate.setContent(resolveIntegratedContent(candidate, matched));
+                result.add(candidate);
+                continue;
             }
             // 신규 설정 — 회차 중심 표현이 섞였을 때를 대비해 문장 앞의 회차 언급만 정리한다
             candidate.setContent(ExtractionChangeDetector.stripEpisodeNarration(candidate.getContent()));
@@ -173,9 +178,53 @@ public class WorldSettingExtractionService {
         }
 
         log.info("WorldSetting extraction complete. episodeId={}, candidateCount={}, excludedCount={}, userId={}",
-                episodeId, result.size(), candidates.size() - result.size(), user.getId());
+                episode.getId(), result.size(), candidates.size() - result.size(), userId);
         String episodeTitle = episode.getEpisodeNumber() + "화 - " + episode.getTitle();
         return new WorldSettingExtractionResponseDto(episodeTitle, result.size(), result);
+    }
+
+    // 기존 설정으로 매칭된 후보면 해당 WorldSetting, 아니면(신규 설정으로 취급) null
+    private WorldSetting findMatched(WorldSettingCandidateDto candidate, Map<Long, WorldSetting> settingMap) {
+        if (Boolean.TRUE.equals(candidate.getIsExistingSetting()) && candidate.getMatchedWorldSettingId() != null) {
+            return settingMap.get(candidate.getMatchedWorldSettingId());
+        }
+        return null;
+    }
+
+    // OpenAI 호출 실패(타임아웃·연결 실패·5xx 등)를 추출 실패 신호로 바꾼다.
+    // OpenAiService의 예외 메시지에는 외부 API 오류 원문이 들어 있을 수 있어 사용자에게 그대로 보내지 않는다
+    // (원본 예외는 OpenAiService에서 이미 로그·Sentry로 기록된다).
+    private String requestAi(String input) {
+        try {
+            return openAiService.generateText(EXTRACTION_INSTRUCTIONS, input);
+        } catch (RuntimeException e) {
+            throw AiExtractionFailure.aiCallFailed(e);
+        }
+    }
+
+    // 필수 필드 검증 — 하나라도 잘못되면 응답 전체를 실패로 처리한다(일부만 정상 결과로 보여주지 않음).
+    // 신규 설정은 제목과 내용이 있어야 검토·저장할 수 있으므로 필수다.
+    // 기존 설정으로 매칭된 후보는 제목/분류를 DB 값으로 덮어쓰고 내용도 서버가 보정하므로 따로 요구하지 않는다.
+    // 신규 설정의 분류가 빠진 경우는 기존 정책(알 수 없는 분류 → ETC, WorldSettingCategoryDeserializer)과 같게 ETC로 둔다.
+    private void validateCandidates(List<WorldSettingCandidateDto> candidates, Map<Long, WorldSetting> settingMap) {
+        for (int i = 0; i < candidates.size(); i++) {
+            WorldSettingCandidateDto candidate = candidates.get(i);
+            if (candidate == null) {
+                throw AiExtractionFailure.missingField("[" + i + "]");
+            }
+            if (findMatched(candidate, settingMap) != null) {
+                continue;
+            }
+            if (candidate.getTitle() == null || candidate.getTitle().isBlank()) {
+                throw AiExtractionFailure.missingField("[" + i + "].title");
+            }
+            if (candidate.getContent() == null || candidate.getContent().isBlank()) {
+                throw AiExtractionFailure.missingField("[" + i + "].content");
+            }
+            if (candidate.getCategory() == null) {
+                candidate.setCategory(WorldSettingCategory.ETC);
+            }
+        }
     }
 
     // 기존 설정 후보의 newInsights/newContent에서 이미 DB content에 있는 내용을 제거하고,
@@ -316,9 +365,11 @@ public class WorldSettingExtractionService {
     }
 
     // OpenAI 응답 텍스트 → List<WorldSettingCandidateDto> 파싱
+    // 실패하면 AiExtractionFailure(분류·위치만 포함)를 던진다 — Jackson 메시지에는 AI 응답 일부가 인용되므로
+    // 사용자 응답·로그 어디에도 메시지 원문을 쓰지 않는다.
     private List<WorldSettingCandidateDto> parseJson(String jsonText) {
         if (jsonText == null || jsonText.isBlank()) {
-            throw new IllegalArgumentException("AI 응답이 비어 있습니다. 다시 시도해 주세요.");
+            throw AiExtractionFailure.emptyResponse();
         }
 
         // AI가 마크다운 코드블록(```json ... ```)을 포함하는 경우 제거
@@ -329,20 +380,25 @@ public class WorldSettingExtractionService {
         ObjectReader reader = objectMapper.readerFor(new TypeReference<List<WorldSettingCandidateDto>>() {})
                 .with(JsonReadFeature.ALLOW_BACKSLASH_ESCAPING_ANY_CHARACTER);
 
+        List<WorldSettingCandidateDto> candidates;
         try {
-            return reader.readValue(cleaned);
+            candidates = reader.readValue(cleaned);
         } catch (Exception firstError) {
             // AI가 괄호 짝을 틀리는 경우(예: 객체를 닫은 뒤 '}'를 하나 더 씀)가 있어
-            // 문자열 밖의 괄호 짝만 맞춰 한 번 더 시도한다. 그래도 실패하면 기존과 동일하게 오류로 처리한다.
-            log.warn("WorldSetting AI response parse failed, retrying with bracket repair. length={}, cause={}",
-                    cleaned.length(), firstError.getMessage());
-            log.debug("WorldSetting AI raw response: {}", cleaned);
+            // 문자열 밖의 괄호 짝만 맞춰 한 번 더 시도한다. 그래도 실패하면 첫 번째 오류 기준으로 실패 처리한다.
+            log.warn("WorldSetting AI response parse failed, retrying with bracket repair. length={}, causeType={}",
+                    cleaned.length(), firstError.getClass().getSimpleName());
             try {
-                return reader.readValue(AiJsonRepair.balanceBrackets(cleaned));
+                candidates = reader.readValue(AiJsonRepair.balanceBrackets(cleaned));
             } catch (Exception e) {
-                throw new IllegalArgumentException("AI 응답 파싱에 실패했습니다. 다시 시도해 주세요. 원인: " + firstError.getMessage());
+                throw AiExtractionFailure.fromParseException(firstError);
             }
         }
+        // "null"처럼 JSON으로는 읽히지만 배열이 아닌 응답
+        if (candidates == null) {
+            throw AiExtractionFailure.structureMismatch("root=null");
+        }
+        return candidates;
     }
 
     private User findUserByEmail(String email) {
