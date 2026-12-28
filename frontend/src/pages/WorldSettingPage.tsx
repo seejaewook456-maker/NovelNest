@@ -8,6 +8,7 @@ import PageHeader from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
 import LoadingSpinner from '../components/LoadingSpinner';
 import CollapsibleFormCard from '../components/CollapsibleFormCard';
+import ConfirmDeleteModal from '../components/ConfirmDeleteModal';
 
 const CATEGORIES: WorldSettingCategory[] = [
   'COUNTRY', 'RACE', 'MAGIC', 'ORGANIZATION', 'PLACE', 'EVENT', 'ITEM', 'RULE', 'ETC',
@@ -43,6 +44,11 @@ export default function WorldSettingPage() {
   const [editTitle, setEditTitle] = useState('');
   const [editContent, setEditContent] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // 삭제 확인 모달 — 삭제할 항목 ID(null이면 모달 닫힘)
+  const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const grouped = useMemo(() => {
     const map = new Map<WorldSettingCategory, WorldSetting[]>();
@@ -138,13 +144,29 @@ export default function WorldSettingPage() {
     }
   };
 
-  const handleDelete = async (settingId: number) => {
-    if (!window.confirm('이 세계관 설정을 삭제하시겠습니까?')) return;
+  const openDeleteModal = (settingId: number) => {
+    setDeleteError('');
+    setDeleteTargetId(settingId);
+  };
+
+  const closeDeleteModal = () => {
+    // 삭제 요청 중에는 배경 클릭으로 닫히지 않게 한다(실패 안내를 놓치지 않도록)
+    if (deleteLoading) return;
+    setDeleteTargetId(null);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (deleteTargetId === null) return;
+    setDeleteLoading(true);
+    setDeleteError('');
     try {
-      await deleteWorldSetting(settingId);
-      setSettings((prev) => prev.filter((s) => s.id !== settingId));
+      await deleteWorldSetting(deleteTargetId);
+      setSettings((prev) => prev.filter((s) => s.id !== deleteTargetId));
+      setDeleteTargetId(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '삭제 실패');
+      setDeleteError(err instanceof Error ? err.message : '삭제 실패');
+    } finally {
+      setDeleteLoading(false);
     }
   };
 
@@ -264,7 +286,7 @@ export default function WorldSettingPage() {
                   {editingId !== s.id && (
                     <>
                       <Button variant="secondary" size="sm" onClick={() => startEdit(s)}>수정</Button>
-                      <Button variant="danger" size="sm" onClick={() => handleDelete(s.id)}>삭제</Button>
+                      <Button variant="danger" size="sm" onClick={() => openDeleteModal(s.id)}>삭제</Button>
                     </>
                   )}
                 </div>
@@ -304,6 +326,17 @@ export default function WorldSettingPage() {
           ))}
         </>
       )}
+
+      <ConfirmDeleteModal
+        isOpen={deleteTargetId !== null}
+        title="세계관 설정을 삭제하시겠습니까?"
+        description="이 작업은 되돌릴 수 없습니다. 저장된 설정 내용이 완전히 삭제됩니다."
+        onConfirm={handleConfirmDelete}
+        onCancel={closeDeleteModal}
+        isLoading={deleteLoading}
+        error={deleteError}
+        requirePhrase={false}
+      />
 
       {toast && <div className={`toast toast-${toast.type}`}>{toast.message}</div>}
     </div>

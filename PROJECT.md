@@ -277,6 +277,7 @@ AI가 작가의 "제2의 기억 장치" 역할을 해야 한다.
 
 * Episode Content Copy — 회차 상세 페이지 본문 영역 오른쪽 상단 [📋 본문 복사] 버튼
 * Novel/Episode 삭제 확인 절차 — 삭제 버튼 클릭 시 ConfirmDeleteModal 표시, "삭제하겠습니다" 문구 입력 후 삭제 활성화 (실수 삭제 방지)
+* 인물/세계관 설정 삭제 확인 — 브라우저 기본 확인 창 대신 ConfirmDeleteModal 재사용(`requirePhrase={false}`: 문구 입력 없이 취소/삭제 버튼만 표시), 삭제 실패 시 모달 안에 오류 표시
 * Episode Detail Page AI tools quick scroll — 본문 헤더 [▼ AI 도구로 이동] 버튼, useRef + scrollIntoView smooth scroll
   - navigator.clipboard.writeText 사용, 예외 처리 포함
   - 복사 성공/실패 시 하단 고정 Toast(Snackbar) 표시 (2초 자동 소멸)
