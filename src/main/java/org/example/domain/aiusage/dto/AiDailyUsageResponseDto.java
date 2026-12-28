@@ -2,6 +2,7 @@ package org.example.domain.aiusage.dto;
 
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import org.example.domain.aiusage.enums.AiUsagePolicyType;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -14,6 +15,8 @@ public class AiDailyUsageResponseDto {
     private final LocalDate usageDate;
     private final String timezone;
     private final OffsetDateTime nextResetAt;
+    private final AiUsagePolicyType policy; // 현재 적용 중인 이용권 정책(BASIC / WELCOME)
+    private final WelcomeBenefitDto welcomeBenefit;
     private final AiUsageDetailDto summary;
     private final AiUsageDetailDto conflict;
     private final AiUsageDetailDto character;

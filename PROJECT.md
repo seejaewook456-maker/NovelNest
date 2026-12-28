@@ -363,6 +363,15 @@ AI가 작가의 "제2의 기억 장치" 역할을 해야 한다.
 * Flyway `V6__add_ai_daily_usage.sql`(테이블 생성) → `V7__remove_ai_daily_usage_total_count.sql`(전체 합계 컬럼 제거) — 로컬 실제 MySQL에 순서대로 적용 및 스키마 확인 완료
 * 상세 내용은 `docs/AI_USAGE_LIMIT.md` 참고
 
+### AI 이용권 정책 개편 + 신규 가입자 혜택 (2026-12-28, 위 항목의 제한값·미복구 정책을 대체)
+* 기본 이용권: 요약/충돌감지/인물추출/세계관추출 각 3회, 챗봇 5회. 신규 가입자 혜택(가입일 포함 30일): 각 10회, 챗봇 20회(대체 방식)
+* `AiUsagePolicyResolver` 한 곳에서 정책을 판단해 조회 API와 실제 실행 제한이 항상 일치, 혜택 종료는 요청 시점 비교로 자동 전환(배치 없음)
+* 이메일/Google/Kakao 가입이 `WelcomeBenefitPolicy.grant()`를 공유, 기존 회원은 2026-12-28 ~ 2027-01-27 00:00 고정(Flyway V11 + Java 마이그레이션 V12)
+* 5개 AI 기능 모두 실패 시 이용권 미차감(`reserve`/`release`), 요약·충돌감지·챗봇은 OpenAI 대기 중 DB 트랜잭션을 잡지 않음
+* 프론트: 회차 상세에 혜택 안내문(`WelcomeBenefitNotice`), 탭 복귀·충전 시각 재조회, 실패/소진/차단 GA4 이벤트
+* 환경변수가 `AI_BASIC_DAILY_*_LIMIT` / `AI_WELCOME_DAILY_*_LIMIT`로 변경됨(예전 `AI_DAILY_*_LIMIT`는 무시)
+* 상세 내용은 `docs/AI_USAGE_LIMIT.md` 참고
+
 ### AI 분당 Rate Limit (사용자당 최근 60초 10회, 5개 기능 전체 합계 기준)
 * 목적: 하루 사용량 제한만으로는 막지 못하는 "짧은 시간에 몰아서 요청"하는 남용을 방지. 하루 사용량 검사보다 먼저 실행되며, 여기서 막히면 하루 사용 횟수는 차감되지 않고 OpenAI도 호출되지 않음
 * 백엔드: `domain/airatelimit` 패키지 신규 — `AiRequestLog` 엔티티(요청 시각 로그, `id`/`user_id`/`requested_at` 최소 컬럼), `AiRateLimitService`(검사·기록 단일 창구, `checkAndRecord(userId)`), `AiRateLimitProperties`(`app.ai.rate-limit.max-requests`/`window-seconds`, 기본 10/60)

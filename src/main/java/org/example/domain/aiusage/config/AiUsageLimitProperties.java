@@ -1,22 +1,35 @@
 package org.example.domain.aiusage.config;
 
+import lombok.AllArgsConstructor;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
-// AI 기능별 하루 사용량 제한값(application.yml의 app.ai.usage.daily-limit.*).
-// 운영 중 코드 수정 없이 조정할 수 있도록 환경변수(AI_DAILY_*_LIMIT)로 오버라이드 가능하며,
-// 값이 없으면 여기 적힌 기본값을 사용한다. 전체 합계 제한은 두지 않고 기능별 제한만 적용한다.
+// 정책별·기능별 하루 이용권 개수(application.yml의 app.ai.usage.policy.*). 개수는 이 클래스 한 곳에서만 관리한다.
+// 환경변수(AI_BASIC_DAILY_*_LIMIT / AI_WELCOME_DAILY_*_LIMIT)로 조정할 수 있고, 없으면 여기 적힌 기본값을 쓴다.
+// 전체 합계 제한은 두지 않고 기능별 제한만 적용한다.
 @Getter
 @Setter
 @Component
-@ConfigurationProperties(prefix = "app.ai.usage.daily-limit")
+@ConfigurationProperties(prefix = "app.ai.usage.policy")
 public class AiUsageLimitProperties {
 
-    private int summary = 20;
-    private int conflict = 15;
-    private int character = 15;
-    private int worldview = 15;
-    private int chat = 20;
+    // 기본 이용권
+    private DailyLimit basic = new DailyLimit(3, 3, 3, 3, 5);
+    // 신규 가입자 혜택 기간 이용권 — 기본에 더하는 값이 아니라 혜택 기간의 하루 최대치 자체다
+    private DailyLimit welcome = new DailyLimit(10, 10, 10, 10, 20);
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class DailyLimit {
+        private int summary;
+        private int conflict;
+        private int character;
+        private int worldview;
+        private int chat;
+    }
 }

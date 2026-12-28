@@ -18,7 +18,7 @@ import java.time.LocalDateTime;
 // 사용자별 AI 전체 요청에 대한 분당 Rate Limit(최근 60초 Sliding Window) 검사.
 // 5개 AI 기능(요약/충돌감지/인물추출/세계관추출/챗봇)이 기능 구분 없이 이 클래스 하나를 공통으로
 // 거치며, "AI 전체 요청" 합계 기준으로 최근 windowSeconds초 동안 maxRequests회까지만 허용한다.
-// 각 AI 기능 서비스에서 AiUsageService.checkAndIncrement(하루 사용량 검사)보다 반드시 먼저 호출해야
+// 각 AI 기능 서비스에서 AiUsageService.reserve(하루 이용권 예약)보다 반드시 먼저 호출해야
 // 한다 — 분당 제한에 걸리면 하루 사용량도 차감되지 않고 OpenAI도 호출되지 않아야 하기 때문이다.
 @Slf4j
 @Service

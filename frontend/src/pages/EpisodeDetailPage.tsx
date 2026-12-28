@@ -11,12 +11,14 @@ import { getEpisodeCharacters } from '../api/episodeCharacterApi';
 import { getEpisodeWorldSettings } from '../api/episodeWorldSettingApi';
 import { detectConflicts, getConflictResult } from '../api/conflictDetectionApi';
 import { trackEvent } from '../lib/analytics';
+import { reportAiFailure, reportAiSuccess } from '../lib/aiUsageReporting';
 import { ANALYTICS_EVENTS } from '../constants/analyticsEvents';
 import { useAiDailyUsage } from '../hooks/useAiDailyUsage';
 import AiUsageHint from '../components/AiUsageHint';
 import AiUsageRechargeNote from '../components/AiUsageRechargeNote';
+import WelcomeBenefitNotice from '../components/WelcomeBenefitNotice';
 import ExtractionFailureNotice from '../components/ExtractionFailureNotice';
-import { toExtractionFailure, type ExtractionFailure } from '../lib/extractionFailure';
+import { toAiErrorMessage, toExtractionFailure, type ExtractionFailure } from '../lib/extractionFailure';
 import type { Episode } from '../types/episode';
 import type { EpisodeSummary } from '../types/episodeSummary';
 import type { Character } from '../types/character';
@@ -100,8 +102,8 @@ export default function EpisodeDetailPage() {
   const [lastAnalyzedAt, setLastAnalyzedAt] = useState<string | null>(null);
 
   // AI 기능 오늘 사용 가능 횟수 — 4개 섹션이 같은 훅(공유 저장소)을 구독해 한 번만 조회하고,
-  // 아래 각 handle*에서 실행 성공/실패 직후 refetch()로 최신값을 즉시 반영한다.
-  const { usage: aiUsage, loading: aiUsageLoading, error: aiUsageError, refetch: refetchAiUsage } = useAiDailyUsage();
+  // 아래 각 handle*에서 실행 성공/실패 직후 reportAi*()가 최신값을 다시 조회한다.
+  const { usage: aiUsage, loading: aiUsageLoading, error: aiUsageError } = useAiDailyUsage();
   // 사용량을 아직 못 불러온 상태(로딩/오류)에서는 무제한으로 간주하지 않고 보수적으로 실행을 막는다.
   const canRunSummary = !!aiUsage && aiUsage.summary.remaining > 0;
   const canRunConflictCheck = !!aiUsage && aiUsage.conflict.remaining > 0;
@@ -169,13 +171,10 @@ export default function EpisodeDetailPage() {
     try {
       const result = await generateSummary(Number(episodeId));
       setSummary(result);
-      trackEvent(ANALYTICS_EVENTS.AI_SUMMARY_RUN);
-      void refetchAiUsage();
+      reportAiSuccess(ANALYTICS_EVENTS.AI_SUMMARY_RUN, 'summary');
     } catch (err) {
-      setSummaryError(err instanceof Error ? err.message : '요약 생성 실패');
-      // 사용량이 서버에서 이미 차감된 뒤 실패했을 수도 있으므로(오늘 이용 가능 횟수 초과 포함)
-      // 항상 최신값으로 다시 맞춘다.
-      void refetchAiUsage();
+      setSummaryError(toAiErrorMessage(err, '요약 생성 실패'));
+      reportAiFailure(err, 'summary');
     } finally {
       setSummaryLoading(false);
     }
@@ -192,8 +191,7 @@ export default function EpisodeDetailPage() {
     setExtractionNotice('');
     try {
       const result = await extractCharacters(episode.id);
-      trackEvent(ANALYTICS_EVENTS.AI_CHARACTER_EXTRACT_RUN);
-      void refetchAiUsage();
+      reportAiSuccess(ANALYTICS_EVENTS.AI_CHARACTER_EXTRACT_RUN, 'character');
       // 신규 인물 + 실제 변경사항이 있는 기존 인물만 카드로 보여준다
       const candidates = filterCharacterCandidates(result.candidates ?? []);
       if (candidates.length === 0) {
@@ -214,8 +212,7 @@ export default function EpisodeDetailPage() {
         setExtractionError(err instanceof Error ? err.message : '등장인물 추출 실패');
       }
       setExtractionLoading(false);
-      // 화면의 남은 횟수는 항상 서버 실제값으로 다시 맞춘다(실패 시 복구된 값이 그대로 반영됨)
-      void refetchAiUsage();
+      reportAiFailure(err, 'character');
     } finally {
       extractingRef.current = false;
     }
@@ -230,8 +227,7 @@ export default function EpisodeDetailPage() {
     setWsExtractionNotice('');
     try {
       const result = await extractWorldSettings(episode.id);
-      trackEvent(ANALYTICS_EVENTS.AI_WORLDVIEW_EXTRACT_RUN);
-      void refetchAiUsage();
+      reportAiSuccess(ANALYTICS_EVENTS.AI_WORLDVIEW_EXTRACT_RUN, 'worldview');
       // 신규 설정 + 실제 변경사항이 있는 기존 설정만 카드로 보여준다
       const candidates = filterWorldSettingCandidates(result.candidates ?? []);
       if (candidates.length === 0) {
@@ -250,7 +246,7 @@ export default function EpisodeDetailPage() {
         setWsExtractionError(err instanceof Error ? err.message : '세계관 추출 실패');
       }
       setWsExtractionLoading(false);
-      void refetchAiUsage();
+      reportAiFailure(err, 'worldview');
     } finally {
       wsExtractingRef.current = false;
     }
@@ -358,11 +354,10 @@ export default function EpisodeDetailPage() {
       setConflicts(result.conflicts);
       setLastAnalyzedAt(result.analyzedAt);
       setHasAnalyzed(true);
-      trackEvent(ANALYTICS_EVENTS.AI_CONFLICT_CHECK_RUN);
-      void refetchAiUsage();
+      reportAiSuccess(ANALYTICS_EVENTS.AI_CONFLICT_CHECK_RUN, 'conflict');
     } catch (err) {
-      setConflictError(err instanceof Error ? err.message : '분석 중 오류가 발생했습니다.');
-      void refetchAiUsage();
+      setConflictError(toAiErrorMessage(err, '분석 중 오류가 발생했습니다.'));
+      reportAiFailure(err, 'conflict');
     } finally {
       setIsAnalyzing(false);
     }
@@ -600,7 +595,7 @@ export default function EpisodeDetailPage() {
               detail={aiUsage?.summary}
               loading={aiUsageLoading}
               error={aiUsageError}
-              depletedMessage="오늘 이용 가능한 횟수를 모두 사용했습니다."
+              feature="summary"
             />
             {summaryError && <p className="error-message">{summaryError}</p>}
             {summary ? (
@@ -635,7 +630,7 @@ export default function EpisodeDetailPage() {
               detail={aiUsage?.conflict}
               loading={aiUsageLoading}
               error={aiUsageError}
-              depletedMessage="오늘 이용 가능한 횟수를 모두 사용했습니다."
+              feature="conflict"
             />
             {conflictError && <p className="error-message">{conflictError}</p>}
             {hasAnalyzed && !isAnalyzing && (
@@ -685,7 +680,7 @@ export default function EpisodeDetailPage() {
               detail={aiUsage?.character}
               loading={aiUsageLoading}
               error={aiUsageError}
-              depletedMessage="오늘 이용 가능한 횟수를 모두 사용했습니다."
+              feature="character"
             />
             {extractionError && <p className="error-message">{extractionError}</p>}
             {extractionFailure && (
@@ -732,7 +727,7 @@ export default function EpisodeDetailPage() {
               detail={aiUsage?.worldview}
               loading={aiUsageLoading}
               error={aiUsageError}
-              depletedMessage="오늘 이용 가능한 횟수를 모두 사용했습니다."
+              feature="worldview"
             />
             {wsExtractionError && <p className="error-message">{wsExtractionError}</p>}
             {wsExtractionFailure && (
@@ -765,6 +760,7 @@ export default function EpisodeDetailPage() {
           {/* 최상단 이동 버튼 — 데스크톱 2열 레이아웃에서는 CSS로 숨김(.scroll-to-top-btn) */}
           <div className="ai-tools-footer">
             <AiUsageRechargeNote />
+            <WelcomeBenefitNotice usage={aiUsage} />
             <Button variant="ghost" size="sm" onClick={scrollToTop} className="scroll-to-top-btn">
               ▲ 최상단으로 이동
             </Button>

@@ -3,6 +3,7 @@ package org.example.domain.characterextraction.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.domain.airatelimit.service.AiRateLimitService;
 import org.example.domain.aiusage.enums.AiFeatureType;
+import org.example.domain.aiusage.service.AiUsageReservation;
 import org.example.domain.aiusage.service.AiUsageService;
 import org.example.domain.character.entity.Character;
 import org.example.domain.character.repository.CharacterRepository;
@@ -30,6 +31,8 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
@@ -58,6 +61,8 @@ class CharacterExtractionServiceTest {
     void setUp() {
         service = new CharacterExtractionService(episodeRepository, characterRepository, userRepository,
                 openAiService, new ObjectMapper(), new AiExtractionExecutor(aiRateLimitService, aiUsageService));
+        // 실제 reserve()는 항상 예약 객체를 반환하므로 가짜 객체도 동일하게 맞춘다
+        lenient().when(aiUsageService.reserve(any(), any())).thenReturn(mock(AiUsageReservation.class));
 
         User owner = User.builder().email(EMAIL).password("encoded").nickname("작가").provider(Provider.LOCAL).build();
         ReflectionTestUtils.setField(owner, "id", 1L);

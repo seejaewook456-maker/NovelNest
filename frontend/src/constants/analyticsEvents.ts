@@ -20,6 +20,10 @@ export const ANALYTICS_EVENTS = {
   AI_CHARACTER_EXTRACT_RUN: 'ai_character_extract_run',
   AI_WORLDVIEW_EXTRACT_RUN: 'ai_worldview_extract_run',
   AI_CHAT_MESSAGE_SEND: 'ai_chat_message_send',
+  // 위 5개는 실행 "성공" 이벤트다. 아래는 5개 기능 공통이며 ai_feature 파라미터로 구분한다.
+  AI_RUN_FAILED: 'ai_run_failed',
+  AI_USAGE_DEPLETED: 'ai_usage_depleted', // 마지막 이용권까지 사용함
+  AI_USAGE_BLOCKED: 'ai_usage_blocked', // 이용권이 없는 상태에서 실행을 시도해 서버가 거절함
 
   // 계정
   ACCOUNT_DELETE: 'account_delete',

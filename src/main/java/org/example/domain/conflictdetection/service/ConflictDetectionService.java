@@ -1,12 +1,11 @@
 package org.example.domain.conflictdetection.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.example.domain.airatelimit.service.AiRateLimitService;
 import org.example.domain.aiusage.enums.AiFeatureType;
-import org.example.domain.aiusage.service.AiUsageService;
 import org.example.domain.conflictdetection.dto.ConflictDetectionResponseDto;
 import org.example.domain.conflictdetection.dto.ConflictResultDto;
 import org.example.domain.conflictdetection.entity.ConflictDetectionResult;
@@ -21,10 +20,13 @@ import org.example.global.ai.context.EpisodeSummaryContext;
 import org.example.global.ai.context.NovelAiContext;
 import org.example.global.ai.context.NovelAiContextService;
 import org.example.global.ai.context.WorldSettingContext;
+import org.example.global.ai.exception.AiExtractionFailure;
+import org.example.global.ai.service.AiExtractionExecutor;
 import org.example.global.ai.service.OpenAiService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -74,49 +76,63 @@ public class ConflictDetectionService {
     private final NovelAiContextService novelAiContextService;
     private final OpenAiService openAiService;
     private final ObjectMapper objectMapper;
-    private final AiUsageService aiUsageService;
-    private final AiRateLimitService aiRateLimitService;
+    private final AiExtractionExecutor aiExecutor;
+    private final TransactionTemplate transactionTemplate;
 
     @Value("${app.ai.conflict.max-output-tokens}")
     private int conflictMaxOutputTokens;
 
     // AI 충돌 탐지 실행 후 결과를 DB에 upsert
-    @Transactional
+    // 메서드 전체를 하나의 트랜잭션으로 묶지 않고 "조회 → AI 호출 → 저장"으로 나눈다.
+    // AI 응답을 기다리는 동안 DB 커넥션을 붙잡지 않고, 저장 커밋 실패까지 실행기가 감지해 이용권을 되돌릴 수 있다.
     public ConflictDetectionResponseDto detectConflicts(String email, Long episodeId) {
-        User user = findUserByEmail(email);
-        Episode episode = findEpisodeById(episodeId);
-        Novel novel = episode.getNovel();
-        validateOwner(novel, user);
+        DetectionTarget target = transactionTemplate.execute(status -> {
+            User user = findUserByEmail(email);
+            Episode episode = findEpisodeById(episodeId);
+            Novel novel = episode.getNovel();
+            validateOwner(novel, user);
 
-        log.info("Conflict detection started. episodeId={}, userId={}", episodeId, user.getId());
+            NovelAiContext context = novelAiContextService.buildForConflictDetection(novel, episode);
+            return new DetectionTarget(user.getId(), novel.getId(), episode, buildInput(episode, novel, context));
+        });
 
-        NovelAiContext context = novelAiContextService.buildForConflictDetection(novel, episode);
+        log.info("Conflict detection started. episodeId={}, userId={}", episodeId, target.userId());
 
-        String input = buildInput(episode, novel, context);
-        // 분당 Rate Limit → 하루 사용량 제한 순으로 검사한 뒤에만 OpenAI를 호출한다.
-        aiRateLimitService.checkAndRecord(user.getId());
-        aiUsageService.checkAndIncrement(user.getId(), AiFeatureType.CONFLICT_DETECTION);
-        String aiResponse = openAiService.generateText(DETECTION_INSTRUCTIONS, input, conflictMaxOutputTokens);
-        List<ConflictResultDto> conflicts = parseJson(aiResponse);
+        // 분당 Rate Limit → 이용권 1회 예약 → AI 호출·파싱·저장. 실패하면 예약한 이용권을 되돌린다.
+        // 충돌이 하나도 없는 결과([])는 정상 성공이므로 기존과 같이 1회 차감된다.
+        return aiExecutor.run(AiFeatureType.CONFLICT_DETECTION, target.userId(), target.novelId(), episodeId, () -> {
+            String aiResponse = AiExtractionExecutor.callAi(
+                    () -> openAiService.generateText(DETECTION_INSTRUCTIONS, target.input(), conflictMaxOutputTokens));
+            List<ConflictResultDto> conflicts = parseAiResponse(aiResponse);
 
-        // 결과를 JSON으로 직렬화해 DB에 upsert — 재분석 시 기존 결과를 덮어씀
-        String conflictsJson = serializeConflicts(conflicts);
-        ConflictDetectionResult saved = conflictDetectionResultRepository.findByEpisode(episode)
+            // 결과를 JSON으로 직렬화해 DB에 upsert — 재분석 시 기존 결과를 덮어씀
+            String conflictsJson = serializeConflicts(conflicts);
+            ConflictDetectionResult saved = transactionTemplate.execute(
+                    status -> saveResult(target.episode(), conflictsJson, conflicts.size()));
+
+            log.info("Conflict detection complete. episodeId={}, conflictCount={}, userId={}",
+                    episodeId, conflicts.size(), target.userId());
+            String episodeTitle = target.episode().getEpisodeNumber() + "화 - " + target.episode().getTitle();
+            return new ConflictDetectionResponseDto(episodeTitle, conflicts, saved.getUpdatedAt());
+        });
+    }
+
+    private record DetectionTarget(Long userId, Long novelId, Episode episode, String input) {
+    }
+
+    private ConflictDetectionResult saveResult(Episode episode, String conflictsJson, int conflictCount) {
+        return conflictDetectionResultRepository.findByEpisode(episode)
                 .map(existing -> {
-                    existing.update(conflictsJson, conflicts.size());
+                    existing.update(conflictsJson, conflictCount);
                     return existing;
                 })
                 .orElseGet(() -> conflictDetectionResultRepository.save(
                         ConflictDetectionResult.builder()
                                 .episode(episode)
                                 .conflictsJson(conflictsJson)
-                                .conflictCount(conflicts.size())
+                                .conflictCount(conflictCount)
                                 .build()
                 ));
-
-        log.info("Conflict detection complete. episodeId={}, conflictCount={}, userId={}", episodeId, conflicts.size(), user.getId());
-        String episodeTitle = episode.getEpisodeNumber() + "화 - " + episode.getTitle();
-        return new ConflictDetectionResponseDto(episodeTitle, conflicts, saved.getUpdatedAt());
     }
 
     // DB에서 저장된 충돌 탐지 결과 조회 — 없으면 null 반환
@@ -223,20 +239,34 @@ public class ConflictDetectionService {
         }
     }
 
-    // OpenAI 응답 텍스트 → List<ConflictResultDto> 파싱
-    private List<ConflictResultDto> parseJson(String jsonText) {
-        if (jsonText == null || jsonText.isBlank()) {
-            throw new IllegalArgumentException("AI 응답이 비어 있습니다. 다시 시도해 주세요.");
+    // AI 응답 파싱 — 실패하면 이용권 복구 대상인 실패 신호로 바꾼다(AI 응답 원문은 메시지에 담지 않음)
+    private List<ConflictResultDto> parseAiResponse(String aiResponse) {
+        List<ConflictResultDto> conflicts;
+        try {
+            conflicts = readConflicts(aiResponse);
+        } catch (JsonProcessingException e) {
+            throw AiExtractionFailure.fromParseException(e);
         }
+        if (conflicts == null) {
+            throw AiExtractionFailure.structureMismatch("root=null");
+        }
+        return conflicts;
+    }
 
+    // DB에 저장된 결과 파싱
+    private List<ConflictResultDto> parseJson(String jsonText) {
+        try {
+            return readConflicts(jsonText);
+        } catch (JsonProcessingException e) {
+            log.warn("Stored conflict result parsing failed. exceptionType={}", e.getClass().getSimpleName());
+            throw new IllegalArgumentException("저장된 충돌 감지 결과를 불러오지 못했습니다. 다시 분석해 주세요.");
+        }
+    }
+
+    private List<ConflictResultDto> readConflicts(String jsonText) throws JsonProcessingException {
         // AI가 마크다운 코드블록(```json ... ```)을 포함하는 경우 제거
         String cleaned = jsonText.replaceAll("(?s)```json\\s*|```\\s*", "").trim();
-
-        try {
-            return objectMapper.readValue(cleaned, new TypeReference<List<ConflictResultDto>>() {});
-        } catch (Exception e) {
-            throw new IllegalArgumentException("AI 응답 파싱에 실패했습니다. 다시 시도해 주세요. 원인: " + e.getMessage());
-        }
+        return objectMapper.readValue(cleaned, new TypeReference<List<ConflictResultDto>>() {});
     }
 
     // 충돌 목록을 JSON 문자열로 직렬화 — DB 저장용
@@ -244,7 +274,7 @@ public class ConflictDetectionService {
         try {
             return objectMapper.writeValueAsString(conflicts);
         } catch (Exception e) {
-            throw new IllegalArgumentException("충돌 결과 직렬화에 실패했습니다: " + e.getMessage());
+            throw new IllegalStateException("충돌 결과 직렬화에 실패했습니다.", e);
         }
     }
 

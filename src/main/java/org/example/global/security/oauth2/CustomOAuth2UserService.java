@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.example.domain.user.entity.Provider;
 import org.example.domain.user.entity.User;
 import org.example.domain.user.policy.UserRejoinPolicy;
+import org.example.domain.user.policy.WelcomeBenefitPolicy;
 import org.example.domain.user.repository.UserRepository;
 import org.example.global.exception.BusinessException;
 import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService;
@@ -27,6 +28,7 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
 
     private final UserRepository userRepository;
     private final UserRejoinPolicy userRejoinPolicy;
+    private final WelcomeBenefitPolicy welcomeBenefitPolicy;
 
     @Override
     @Transactional
@@ -70,14 +72,14 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
                 userRepository.findTopByEmailAndDeletedAtIsNotNullOrderByDeletedAtDesc(email));
 
         // 재가입인 경우에도 기존 User를 복구하지 않고 새 User를 생성한다.
-        User newUser = userRepository.save(
-            User.builder()
+        User newUser = User.builder()
                 .email(email)
                 .nickname(name != null ? name : email)
                 .provider(Provider.GOOGLE)
                 .providerId(providerId)
-                .build()
-        );
+                .build();
+        welcomeBenefitPolicy.grant(newUser); // 새 계정이 만들어질 때만 지급(재로그인은 위에서 이미 반환됨)
+        newUser = userRepository.save(newUser);
         log.info("Google OAuth2 signup. userId={}", newUser.getId());
 
         return oAuth2User;
@@ -136,14 +138,14 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
             }
 
             // 재가입인 경우에도 기존 User를 복구하지 않고 새 User를 생성한다.
-            user = userRepository.save(
-                User.builder()
+            user = User.builder()
                     .email(resolvedEmail)
                     .nickname(finalNickname)
                     .provider(Provider.KAKAO)
                     .providerId(providerId)
-                    .build()
-            );
+                    .build();
+            welcomeBenefitPolicy.grant(user); // 새 계정이 만들어질 때만 지급
+            user = userRepository.save(user);
             log.info("Kakao OAuth2 signup. userId={}", user.getId());
         }
 

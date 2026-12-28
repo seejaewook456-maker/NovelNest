@@ -10,6 +10,7 @@ import org.example.domain.user.dto.SignupRequestDto;
 import org.example.domain.user.entity.Provider;
 import org.example.domain.user.entity.User;
 import org.example.domain.user.policy.UserRejoinPolicy;
+import org.example.domain.user.policy.WelcomeBenefitPolicy;
 import org.example.domain.user.repository.UserRepository;
 import org.example.global.exception.BusinessException;
 import org.example.global.exception.ErrorCode;
@@ -23,7 +24,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.Set;
 
@@ -56,6 +60,8 @@ class UserServiceTest {
     private static final String EMAIL = "user@example.com";
     private static final String PASSWORD = "password123";
     private static final int BLOCK_DAYS = 14;
+    // 2026-12-28 16:00 KST 가입
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-28T07:00:00Z"), ZoneOffset.UTC);
 
     // UserRejoinPolicy는 날짜 계산 로직 자체를 검증해야 하므로 Mock이 아닌 실제 객체를 사용한다.
     @BeforeEach
@@ -63,7 +69,8 @@ class UserServiceTest {
         RejoinPolicyProperties properties = new RejoinPolicyProperties();
         properties.setBlockDays(BLOCK_DAYS);
         UserRejoinPolicy userRejoinPolicy = new UserRejoinPolicy(properties);
-        userService = new UserService(userRepository, passwordEncoder, jwtTokenProvider, emailVerificationService, userRejoinPolicy);
+        userService = new UserService(userRepository, passwordEncoder, jwtTokenProvider, emailVerificationService, userRejoinPolicy,
+                new WelcomeBenefitPolicy(CLOCK));
     }
 
     private SignupRequestDto signupRequest() {
@@ -299,5 +306,35 @@ class UserServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.USER_ALREADY_WITHDRAWN);
+    }
+
+    @Test
+    void 이메일_신규_가입시_가입일_포함_30일_혜택이_설정된다() {
+        given(userRepository.findByEmailAndDeletedAtIsNull(EMAIL)).willReturn(Optional.empty());
+        given(userRepository.findTopByEmailAndDeletedAtIsNotNullOrderByDeletedAtDesc(EMAIL)).willReturn(Optional.empty());
+
+        userService.signup(signupRequest());
+
+        ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(saved.capture());
+        assertThat(saved.getValue().getWelcomeBenefitStartedAt()).isEqualTo(LocalDateTime.of(2026, 12, 28, 16, 0));
+        assertThat(saved.getValue().getWelcomeBenefitExpiresAt()).isEqualTo(LocalDateTime.of(2027, 1, 27, 0, 0));
+    }
+
+    @Test
+    void 로그인과_비밀번호_변경은_혜택_기간을_바꾸지_않는다() {
+        User user = activeUser();
+        LocalDateTime startedAt = LocalDateTime.of(2026, 12, 1, 10, 0);
+        LocalDateTime expiresAt = LocalDateTime.of(2026, 12, 31, 0, 0);
+        user.startWelcomeBenefit(startedAt, expiresAt);
+        given(userRepository.findByEmailAndDeletedAtIsNull(EMAIL)).willReturn(Optional.of(user));
+        given(passwordEncoder.matches(PASSWORD, "encodedPassword")).willReturn(true);
+
+        userService.login(loginRequest());
+        user.updatePassword("newEncodedPassword");
+        new WelcomeBenefitPolicy(CLOCK).grant(user); // 실수로 다시 호출되어도 재지급되지 않는다
+
+        assertThat(user.getWelcomeBenefitStartedAt()).isEqualTo(startedAt);
+        assertThat(user.getWelcomeBenefitExpiresAt()).isEqualTo(expiresAt);
     }
 }

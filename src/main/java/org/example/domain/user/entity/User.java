@@ -66,6 +66,15 @@ public class User extends BaseEntity {
     @Column(name = "deleted_at")
     private LocalDateTime deletedAt;
 
+    // 신규 가입자 혜택(확대된 AI 하루 이용권) 기간 — KST 기준 시각이며 종료 시각은 포함하지 않는다.
+    // 실제 가입 일시(createdAt)와 독립적으로 관리하고, 혜택이 끝난 뒤에도 이력으로 남긴다. null이면 기본 이용권.
+    // 계산과 판단은 WelcomeBenefitPolicy가 담당한다.
+    @Column(name = "welcome_benefit_started_at")
+    private LocalDateTime welcomeBenefitStartedAt;
+
+    @Column(name = "welcome_benefit_expires_at")
+    private LocalDateTime welcomeBenefitExpiresAt;
+
     @Builder
     private User(String email, String password, String nickname, Provider provider, String providerId) {
         this.email = email;
@@ -75,6 +84,15 @@ public class User extends BaseEntity {
         this.providerId = providerId;
         this.plan = Plan.FREE; // 모든 신규 회원은 FREE로 시작
         this.emailVerified = true; // User는 이메일 인증(또는 OAuth 검증) 완료 후에만 생성됨
+    }
+
+    // 혜택 기간은 한 번만 설정된다. 이미 값이 있으면 무시해 재지급·연장·초기화를 막는다.
+    public void startWelcomeBenefit(LocalDateTime startedAt, LocalDateTime expiresAt) {
+        if (this.welcomeBenefitStartedAt != null || this.welcomeBenefitExpiresAt != null) {
+            return;
+        }
+        this.welcomeBenefitStartedAt = startedAt;
+        this.welcomeBenefitExpiresAt = expiresAt;
     }
 
     public void updateRefreshToken(String refreshToken) {

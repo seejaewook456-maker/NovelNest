@@ -88,6 +88,24 @@ version 1` 오류가 여기서 발생한다.)
 유일"이라는 DB 레벨 제약이 걸린다. 다만 Hibernate `ddl-auto=update`는 엔티티에 없는 이 생성 컬럼을
 알지 못하므로, 스키마 동기화는 항상 Flyway가 담당하고 Hibernate는 건드리지 않는다.
 
+## V11 / V12 — 신규 가입자 혜택 기간
+
+- `V11__add_welcome_benefit_to_users.sql`: `users`에 `welcome_benefit_started_at`, `welcome_benefit_expires_at`
+  (`DATETIME(6) NULL`) 추가. V1~V10과 같은 `information_schema` 패턴이라 재실행해도 안전하다.
+- `V12__BackfillWelcomeBenefit`: 기존 회원의 값을 채우는 **Java 마이그레이션**
+  (`src/main/java/org/example/global/migration`). Spring 빈으로 등록되어 Flyway가 V11 다음에 자동 실행한다.
+  - 2026-12-28 00:00 KST 이전 가입(또는 가입 일시 없음): 2026-12-28 00:00 ~ 2027-01-27 00:00 고정
+  - 이후 가입: 실제 가입 시각부터 가입일 포함 30일
+  - 이미 값이 있는 행과 `created_at` 등 다른 컬럼은 건드리지 않는다.
+
+**왜 SQL이 아니라 Java인가**: `created_at`은 KST가 아니라 서버 JVM 기본 시간대의 시각으로 저장된다. SQL만으로는 그
+시간대를 알 수 없어 UTC 서버에서 최대 9시간 어긋난다. Java 마이그레이션은 앱과 같은 JVM에서 엔티티와 같은 방식으로
+읽고 쓰므로 정확히 변환된다. 사용한 시간대는 로그의 `createdAtZone`으로 확인할 수 있다.
+
+**주의**: JVM 시간대와 JDBC URL의 `serverTimezone`이 다르면 DB 클라이언트에서 직접 조회한 값이 KST 시각과 다르게
+보일 수 있다(기존 날짜 컬럼도 동일). 확인은 `GET /api/ai/usage/daily` 응답으로 한다. 배포 후 컨테이너의 TZ나
+`serverTimezone`을 바꾸면 기존 날짜 값의 해석이 달라지므로 함께 변경하지 않는다.
+
 ## 실패한 마이그레이션 복구 절차
 
 `flyway_schema_history`에 `success=0`인 레코드가 남아있으면, Flyway는 다음 기동 시

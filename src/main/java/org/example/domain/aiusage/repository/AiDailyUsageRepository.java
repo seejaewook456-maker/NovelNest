@@ -48,9 +48,19 @@ public interface AiDailyUsageRepository extends JpaRepository<AiDailyUsage, Long
     int incrementChatIfAllowed(@Param("userId") Long userId, @Param("usageDate") LocalDate usageDate,
                                 @Param("featureLimit") int featureLimit);
 
-    // 아래 2개는 AI 추출(등장인물/세계관)이 실패했을 때 예약(증가)했던 1회를 되돌리는 조건부 UPDATE다.
+    // 아래 5개는 AI 기능이 실패했을 때 예약(증가)했던 1회를 되돌리는 조건부 UPDATE다.
     // "count > 0" 조건으로 카운트가 음수가 되는 일을 DB 수준에서 막고, 반환값(0/1)으로 실제 복구 여부를 알 수 있다.
     // 증가와 마찬가지로 같은 행에 대한 UPDATE는 DB 행 잠금으로 직렬화되므로 동시 요청에서도 안전하다.
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE AiDailyUsage u SET u.summaryCount = u.summaryCount - 1 " +
+            "WHERE u.userId = :userId AND u.usageDate = :usageDate AND u.summaryCount > 0")
+    int decrementSummaryIfPositive(@Param("userId") Long userId, @Param("usageDate") LocalDate usageDate);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE AiDailyUsage u SET u.conflictCount = u.conflictCount - 1 " +
+            "WHERE u.userId = :userId AND u.usageDate = :usageDate AND u.conflictCount > 0")
+    int decrementConflictIfPositive(@Param("userId") Long userId, @Param("usageDate") LocalDate usageDate);
 
     @Modifying(clearAutomatically = true)
     @Query("UPDATE AiDailyUsage u SET u.characterCount = u.characterCount - 1 " +
@@ -61,4 +71,9 @@ public interface AiDailyUsageRepository extends JpaRepository<AiDailyUsage, Long
     @Query("UPDATE AiDailyUsage u SET u.worldviewCount = u.worldviewCount - 1 " +
             "WHERE u.userId = :userId AND u.usageDate = :usageDate AND u.worldviewCount > 0")
     int decrementWorldviewIfPositive(@Param("userId") Long userId, @Param("usageDate") LocalDate usageDate);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE AiDailyUsage u SET u.chatCount = u.chatCount - 1 " +
+            "WHERE u.userId = :userId AND u.usageDate = :usageDate AND u.chatCount > 0")
+    int decrementChatIfPositive(@Param("userId") Long userId, @Param("usageDate") LocalDate usageDate);
 }

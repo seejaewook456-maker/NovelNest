@@ -2,6 +2,7 @@ package org.example.domain.chat.service;
 
 import org.example.domain.airatelimit.service.AiRateLimitService;
 import org.example.domain.aiusage.enums.AiFeatureType;
+import org.example.domain.aiusage.service.AiUsageReservation;
 import org.example.domain.aiusage.service.AiUsageService;
 import org.example.domain.character.repository.CharacterRepository;
 import org.example.domain.chat.dto.ChatResponseDto;
@@ -18,6 +19,8 @@ import org.example.global.ai.context.EpisodeSummaryContext;
 import org.example.global.ai.context.NovelAiContext;
 import org.example.global.ai.context.NovelAiContextService;
 import org.example.global.ai.context.WorldSettingContext;
+import org.example.global.ai.exception.AiExtractionFailedException;
+import org.example.global.ai.service.AiExtractionExecutor;
 import org.example.global.ai.service.OpenAiService;
 import org.example.global.exception.BusinessException;
 import org.example.global.exception.ErrorCode;
@@ -26,10 +29,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Optional;
@@ -41,6 +45,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -68,9 +74,10 @@ class ChatServiceTest {
     @Mock
     private AiUsageService aiUsageService;
     @Mock
+    private AiUsageReservation reservation;
+    @Mock
     private AiRateLimitService aiRateLimitService;
 
-    @InjectMocks
     private ChatService chatService;
 
     private static final String EMAIL = "writer@example.com";
@@ -81,6 +88,12 @@ class ChatServiceTest {
 
     @BeforeEach
     void setUp() {
+        // 이용권 예약/복구 흐름까지 함께 검증하도록 실행기는 실제 객체를 사용한다
+        chatService = new ChatService(novelRepository, characterRepository, worldSettingRepository,
+                episodeSummaryRepository, episodeRepository, userRepository, novelAiContextService, openAiService,
+                new AiExtractionExecutor(aiRateLimitService, aiUsageService),
+                new TransactionTemplate(mock(PlatformTransactionManager.class)));
+        lenient().when(aiUsageService.reserve(any(), any())).thenReturn(reservation);
         ReflectionTestUtils.setField(chatService, "chatMaxOutputTokens", MAX_OUTPUT_TOKENS);
 
         owner = User.builder().email(EMAIL).password("encoded").nickname("작가").provider(Provider.LOCAL).build();
@@ -143,7 +156,7 @@ class ChatServiceTest {
 
         verify(openAiService, times(0)).generateText(anyString(), anyString(), any());
         // OpenAI 호출 이전(권한 검증 단계)에 실패했으므로 사용량 차감 자체가 시도되지 않아야 한다.
-        verify(aiUsageService, never()).checkAndIncrement(any(), any());
+        verify(aiUsageService, never()).reserve(any(), any());
     }
 
     @Test
@@ -157,7 +170,7 @@ class ChatServiceTest {
 
         InOrder inOrder = inOrder(aiRateLimitService, aiUsageService, openAiService);
         inOrder.verify(aiRateLimitService).checkAndRecord(owner.getId());
-        inOrder.verify(aiUsageService).checkAndIncrement(owner.getId(), AiFeatureType.AI_CHAT);
+        inOrder.verify(aiUsageService).reserve(owner.getId(), AiFeatureType.AI_CHAT);
         inOrder.verify(openAiService).generateText(anyString(), anyString(), any());
     }
 
@@ -174,23 +187,25 @@ class ChatServiceTest {
                 .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
                         .isEqualTo(ErrorCode.AI_RATE_LIMIT_EXCEEDED));
 
-        verify(aiUsageService, never()).checkAndIncrement(any(), any());
+        verify(aiUsageService, never()).reserve(any(), any());
         verify(openAiService, never()).generateText(anyString(), anyString(), any());
     }
 
     @Test
-    void OpenAI_호출_이후_오류가_발생해도_이미_차감된_사용량은_그대로_유지된다() {
+    void OpenAI_호출이_실패하면_예약한_이용권을_되돌리고_내부_오류_메시지는_숨긴다() {
         given(userRepository.findByEmailAndDeletedAtIsNull(EMAIL)).willReturn(Optional.of(owner));
         given(novelRepository.findById(10L)).willReturn(Optional.of(novel));
         given(novelAiContextService.buildForChat(novel)).willReturn(sampleContext());
-        willThrow(new IllegalArgumentException("OpenAI 오류"))
+        given(aiUsageService.release(reservation)).willReturn(true);
+        willThrow(new IllegalArgumentException("OpenAI 내부 오류"))
                 .given(openAiService).generateText(anyString(), anyString(), any());
 
         assertThatThrownBy(() -> chatService.chat(EMAIL, 10L, "질문입니다"))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(AiExtractionFailedException.class)
+                .satisfies(e -> assertThat(((AiExtractionFailedException) e).isUsageRestored()).isTrue())
+                .hasMessageNotContaining("내부 오류");
 
-        // 사용량 차감은 OpenAI 호출 "직전"에 이미 커밋되는 별도 트랜잭션이라, 이후 발생한 오류와 무관하게
-        // 정확히 한 번만 호출되어야 하며(중복 차감 없음), 이를 되돌리는 호출은 존재하지 않는다.
-        verify(aiUsageService, times(1)).checkAndIncrement(owner.getId(), AiFeatureType.AI_CHAT);
+        verify(aiUsageService, times(1)).reserve(owner.getId(), AiFeatureType.AI_CHAT);
+        verify(aiUsageService, times(1)).release(reservation);
     }
 }

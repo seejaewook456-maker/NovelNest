@@ -75,7 +75,7 @@ AI 응답을 받은 뒤에 차감하면, 1회 남은 사용자가 동시에 3번
 
 | ErrorCode | HTTP | 메시지 |
 |---|---|---|
-| `AI_RESPONSE_PARSE_FAILED` (신규) | 500 | AI 추출 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요. |
+| `AI_RESPONSE_PARSE_FAILED` (신규) | 500 | AI 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요. |
 | `AI_REQUEST_FAILED` (신규) | 500 | AI 서버와 통신하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요. |
 | `AI_EXTRACTION_IN_PROGRESS` (신규) | 409 | 이미 같은 추출이 진행 중입니다. 완료된 후 다시 실행해 주세요. |
 
@@ -83,7 +83,7 @@ AI 응답을 받은 뒤에 차감하면, 1회 남은 사용자가 동시에 3번
 {
   "success": false,
   "code": "AI_RESPONSE_PARSE_FAILED",
-  "message": "AI 추출 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요.",
+  "message": "AI 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요.",
   "data": { "usageRestored": true }
 }
 ```
@@ -123,7 +123,7 @@ ERROR AI usage release failed. requestId=..., ...            ← 해제 실패 �
 - `components/ExtractionFailureNotice.tsx`: 기존 `.error-message`와 `.link-button` 스타일을 재사용하므로 라이트·다크 모드와 반응형이 유지됩니다.
   ```
   추출에 실패했어요.
-  AI 추출 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요.
+  AI 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요.
   이번 요청에 대한 이용권은 차감되지 않았습니다.      ← data.usageRestored === true 일 때만
   [다시 실행]
   ```
@@ -152,8 +152,10 @@ ERROR AI usage release failed. requestId=..., ...            ← 해제 실패 �
 
 ## 7. 다른 AI 기능에 대한 영향
 
-- 회차 요약, 설정 충돌 감지, 작품 챗봇: `checkAndIncrement`, `OpenAiService`, 프롬프트 모두 **변경 없음**.
-  - `checkAndIncrement`는 내부 로직을 private 메서드로 분리했을 뿐 동작이 같습니다. 기존 `AiUsageServiceIntegrationTest`가 통과했습니다.
+- **2026-12-28 변경**: 회차 요약, 설정 충돌 감지, 작품 정보 챗봇에도 같은 방식(예약 → 확정/복구, 안전한 오류 응답)을 적용했습니다.
+  - `AiExtractionExecutor.run()`을 사용합니다. 추출 전용인 409 중복 실행 거절은 적용하지 않습니다.
+  - 실패 응답이 400(내부 오류 문구 포함)에서 500 + `code` + `data.usageRestored`로 바뀌었습니다.
+  - 요약·충돌 감지는 결과 저장 실패도 복구 대상입니다.
 - 등장인물·세계관 **보강**: 추출 결과의 기존 인물과 기존 설정 보강 처리(`removeAlreadyKnownInsights`, `resolveIntegratedContent`)는 변경하지 않았습니다. 기존 테스트가 모두 통과했습니다.
 - 프롬프트, 모델, 토큰 제한, 일일 사용량 한도는 변경하지 않았습니다.
 - `GlobalExceptionHandler`: `AiExtractionFailedException` 전용 핸들러만 추가했습니다. 다른 예외 처리는 그대로입니다.
@@ -195,12 +197,11 @@ ERROR AI usage release failed. requestId=..., ...            ← 해제 실패 �
   - 구 프론트도 새 백엔드와 호환됩니다. 실패하면 안전한 `message`만 표시되고, 다시 실행 버튼은 없습니다.
   - 새 프론트를 구 백엔드에 붙이면 `code`가 없어서 기존 방식의 오류 문구가 표시됩니다(기능은 동작함).
 - 운영 프록시가 500 응답 본문(JSON)을 그대로 전달하는지 확인해 주세요.
-- 정책 변경 공지: 등장인물·세계관 추출만 "실패 시 이용권 미차감"으로 바뀌었고, 요약·충돌 감지·챗봇은 기존 정책 그대로입니다.
+- 2026-12-28부터 5개 AI 기능 모두 "실패 시 이용권 미차감"입니다.
 
 ## 10. 추가로 개선할 수 있는 점
 
 - 응답 유실에 따른 재차감 방지: 요청 식별 키(Idempotency-Key)와 짧은 TTL의 결과 캐시
 - 다중 인스턴스 환경에서의 진행 중 요청 차단: DB나 Redis 기반 잠금
 - 추출 서비스가 `@Transactional(readOnly = true)` 안에서 OpenAI를 호출하므로, 응답을 기다리는 동안 DB 커넥션 1개를 점유합니다(기존 구조, 이번 작업에서는 변경하지 않음). 트래픽이 늘면 조회 단계와 AI 호출 단계를 분리하는 것을 검토할 수 있습니다.
-- 요약, 충돌 감지, 챗봇에도 같은 예약과 해제 방식을 적용할지는 정책 결정이 필요합니다.
 - 서버 프로세스가 비정상 종료되면 예약이 남는 문제: 예약 기록 테이블과 만료 정리 작업이 필요합니다(현재 규모에서는 과한 구조로 판단해 제외).

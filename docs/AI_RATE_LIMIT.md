@@ -36,7 +36,7 @@
 
 `EpisodeSummaryService`, `ConflictDetectionService`, `CharacterExtractionService`,
 `WorldSettingExtractionService`, `ChatService` 각각에 `AiRateLimitService`를 주입받아, 기존
-`aiUsageService.checkAndIncrement(...)` **바로 앞줄**에 `aiRateLimitService.checkAndRecord(user.getId())`
+`aiUsageService.reserve(...)` **바로 앞줄**에 `aiRateLimitService.checkAndRecord(user.getId())`
 한 줄만 추가했다.
 
 ### 처리 순서(모든 기능 공통)
@@ -48,7 +48,7 @@
 3. aiRateLimitService.checkAndRecord(userId)   ← 분당 Rate Limit 검사(가장 먼저)
    → 최근 60초 요청이 10회 이상이면 BusinessException(429)을 던지고 여기서 종료
      (하루 사용량 미차감, OpenAI 미호출)
-4. aiUsageService.checkAndIncrement(userId, featureType)  ← 하루 사용량 제한 검사
+4. aiUsageService.reserve(userId, featureType)  ← 하루 사용량 제한 검사
    → 초과 시 BusinessException(429), 역시 OpenAI 미호출
 5. openAiService.generateText(...)  ← 두 검사를 모두 통과한 요청만 OpenAI를 호출한다
 ```
@@ -107,7 +107,7 @@ aiRequestLogRepository.save(new AiRequestLog(userId, now));
 - `users` 테이블의 해당 사용자 행에 `SELECT ... FOR UPDATE`로 배타적 잠금을 걸어 "조회~기록" 구간을
   직렬화한다. 사용자가 다르면 잠그는 행도 달라 서로 막지 않는다 — 별도의 잠금 전용 테이블을 새로
   만들지 않고 이미 존재하는(그리고 이 시점에 반드시 존재하는) `users` 행을 재사용했다.
-- `checkAndRecord(userId)`는 `AiUsageService.checkAndIncrement`와 동일하게
+- `checkAndRecord(userId)`는 `AiUsageService.reserve`와 동일하게
   `@Transactional(propagation = REQUIRES_NEW)`로 별도 트랜잭션을 쓴다. 잠금을 오래 들고 있으면 같은
   사용자의 동시 요청이 OpenAI 응답 대기 시간만큼 줄줄이 대기하게 되므로, 이 메서드가 끝나자마자
   (=OpenAI 호출 전에) 즉시 커밋되어 잠금이 곧바로 풀리도록 분리했다.

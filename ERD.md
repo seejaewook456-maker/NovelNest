@@ -8,6 +8,8 @@ User
 ├── email (UNIQUE)
 ├── password
 ├── nickname
+├── welcomeBenefitStartedAt (nullable, 신규 가입자 혜택 시작)
+├── welcomeBenefitExpiresAt (nullable, 혜택 종료 — 미포함)
 ├── createdAt
 └── updatedAt
     │

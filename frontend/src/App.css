@@ -1572,6 +1572,71 @@ select {
   flex-shrink: 0;
 }
 
+/* 신규 가입자 혜택 안내 박스 — 충전 안내 문구 바로 아래. 테마 변수만 사용해 라이트/다크 모드를 함께 처리한다. */
+.welcome-benefit {
+  margin-top: 14px; /* 부모 gap(10px)과 합쳐 충전 안내 문구와 24px 간격 */
+  width: 100%;
+  max-width: 480px;
+  padding: 14px 16px;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.welcome-benefit-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-bottom: 4px;
+}
+
+.welcome-benefit-icon {
+  flex-shrink: 0;
+}
+
+.welcome-benefit-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.welcome-benefit-days {
+  margin-left: auto;
+}
+
+.welcome-benefit-days strong {
+  font-size: 15px;
+  color: var(--color-text-primary);
+}
+
+.welcome-benefit-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 8px 12px;
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-btn);
+}
+
+.welcome-benefit-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+
+.welcome-benefit-count {
+  display: inline-flex;
+  gap: 10px;
+}
+
+.welcome-benefit-count strong {
+  color: var(--color-text-primary);
+}
+
 /* 회차별 추출 인물/세계관 목록 — 화면 크기와 무관하게 한 행에 1개씩 배치 */
 .episode-character-list {
   display: grid;
