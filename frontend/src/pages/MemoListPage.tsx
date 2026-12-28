@@ -4,7 +4,6 @@ import { getMemos, toggleMemoFavorite } from '../api/memoApi';
 import type { Memo } from '../types/memo';
 import { sortMemos } from '../utils/memoSort';
 import Button from '../components/Button';
-import BackLink from '../components/BackLink';
 import PageHeader from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -48,7 +47,6 @@ export default function MemoListPage() {
 
   return (
     <div>
-      <BackLink label="← 작품으로" onClick={() => navigate(`/novels/${novelId}`)} />
 
       <PageHeader
         title="메모 관리"

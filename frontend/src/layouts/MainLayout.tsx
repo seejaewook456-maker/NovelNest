@@ -27,9 +27,9 @@ export default function MainLayout() {
           </Button>
         </div>
       </header>
-      <main className="main-content">
-        <Outlet />
-      </main>
+      {/* 콘텐츠 영역(<main className="main-content">)은 하위 레이아웃이 그린다 —
+          작품 목록 등은 ContentLayout, 작품 선택 이후는 사이드바가 있는 NovelLayout */}
+      <Outlet />
     </div>
   );
 }

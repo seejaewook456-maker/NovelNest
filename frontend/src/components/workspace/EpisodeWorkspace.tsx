@@ -1,6 +1,7 @@
 import { useState, type ReactNode, type CSSProperties } from 'react';
 import EpisodeToolRail, { type EpisodeWorkspacePanelKey } from './EpisodeToolRail';
 import EpisodeSidePanel from './EpisodeSidePanel';
+import { useHideNovelSidebar } from '../../hooks/useNovelLayout';
 
 interface EpisodeWorkspaceProps {
   novelId: number;
@@ -28,6 +29,10 @@ export default function EpisodeWorkspace({
   fixedContentWidth,
   currentEpisodeNumber = null,
 }: EpisodeWorkspaceProps) {
+  // 회차 작성/수정(이 작업공간이 쓰이는 유일한 화면)에서는 좌측 작품 공통 메뉴 바를 숨겨
+  // 사이드바 도입 이전과 같은 집필 공간(입력 박스 + 작업 패널 + 메뉴 레일)을 확보한다. docs/NOVEL_LAYOUT.md
+  useHideNovelSidebar();
+
   const [activePanel, setActivePanel] = useState<EpisodeWorkspacePanelKey | null>(null);
   // 한 번이라도 연 패널만 마운트 목록에 추가한다 — 패널을 열기 전에는
   // 등장인물/세계관/AI 채팅 데이터를 전혀 조회하지 않기 위함.

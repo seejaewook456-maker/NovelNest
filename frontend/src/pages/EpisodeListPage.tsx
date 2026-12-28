@@ -3,7 +3,6 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { getEpisodePage } from '../api/episodeApi';
 import type { EpisodeListItem, PageResponse } from '../types/episode';
 import Button from '../components/Button';
-import BackLink from '../components/BackLink';
 import PageHeader from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -128,7 +127,6 @@ export default function EpisodeListPage() {
 
   return (
     <div>
-      <BackLink label="← 작품으로" onClick={() => navigate(`/novels/${novelId}`)} />
 
       <PageHeader
         title="회차 목록"

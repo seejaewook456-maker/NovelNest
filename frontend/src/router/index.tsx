@@ -4,6 +4,8 @@ import type { RouterState } from 'react-router-dom';
 import { isLoggedIn } from '../utils/token';
 import { initializeAnalytics, trackPageView } from '../lib/analytics';
 import MainLayout from '../layouts/MainLayout';
+import ContentLayout from '../layouts/ContentLayout';
+import NovelLayout from '../layouts/NovelLayout';
 import LandingPage from '../pages/LandingPage';
 import LoginPage from '../pages/LoginPage';
 import SignupPage from '../pages/SignupPage';
@@ -57,19 +59,33 @@ export const router = createBrowserRouter([
       </PrivateRoute>
     ),
     children: [
-      { path: '/novels', element: <NovelListPage /> },
-      { path: '/novels/new', element: <NovelCreatePage /> },
-      { path: '/novels/:novelId', element: <NovelDetailPage /> },
-      { path: '/novels/:novelId/episodes', element: <EpisodeListPage /> },
-      { path: '/novels/:novelId/episodes/new', element: <EpisodeCreatePage /> },
-      { path: '/episodes/:episodeId', element: <EpisodeDetailPage /> },
-      { path: '/episodes/:episodeId/character-review', element: <CharacterReviewPage /> },
-      { path: '/episodes/:episodeId/world-setting-review', element: <WorldSettingReviewPage /> },
-      { path: '/novels/:novelId/characters', element: <CharacterPage /> },
-      { path: '/novels/:novelId/world-settings', element: <WorldSettingPage /> },
-      { path: '/novels/:novelId/memos', element: <MemoListPage /> },
-      { path: '/novels/:novelId/memos/new', element: <MemoCreatePage /> },
-      { path: '/memos/:memoId', element: <MemoDetailPage /> },
+      {
+        // 작품 선택 전 — 사이드바 없는 기존 단독 페이지
+        element: <ContentLayout />,
+        children: [
+          { path: '/novels', element: <NovelListPage /> },
+          { path: '/novels/new', element: <NovelCreatePage /> },
+        ],
+      },
+      {
+        // 작품 선택 이후 — 좌측 작품 관리 메뉴 바 + 우측 콘텐츠(docs/NOVEL_LAYOUT.md).
+        // URL은 기존과 동일하다. handle.novelSection으로 현재 URL에 해당하는 메뉴를 활성화한다
+        // (하위 화면도 상위 메뉴로 표시 — 예: 회차 상세/작성/수정/추출 검토는 모두 "회차 관리").
+        element: <NovelLayout />,
+        children: [
+          { path: '/novels/:novelId', element: <NovelDetailPage /> },
+          { path: '/novels/:novelId/episodes', element: <EpisodeListPage />, handle: { novelSection: 'episodes' } },
+          { path: '/novels/:novelId/episodes/new', element: <EpisodeCreatePage />, handle: { novelSection: 'episodes', hideNovelSidebar: true } },
+          { path: '/episodes/:episodeId', element: <EpisodeDetailPage />, handle: { novelSection: 'episodes' } },
+          { path: '/episodes/:episodeId/character-review', element: <CharacterReviewPage />, handle: { novelSection: 'episodes', hideNovelSidebar: true } },
+          { path: '/episodes/:episodeId/world-setting-review', element: <WorldSettingReviewPage />, handle: { novelSection: 'episodes', hideNovelSidebar: true } },
+          { path: '/novels/:novelId/characters', element: <CharacterPage />, handle: { novelSection: 'characters' } },
+          { path: '/novels/:novelId/world-settings', element: <WorldSettingPage />, handle: { novelSection: 'worldSettings' } },
+          { path: '/novels/:novelId/memos', element: <MemoListPage />, handle: { novelSection: 'memos' } },
+          { path: '/novels/:novelId/memos/new', element: <MemoCreatePage />, handle: { novelSection: 'memos' } },
+          { path: '/memos/:memoId', element: <MemoDetailPage />, handle: { novelSection: 'memos' } },
+        ],
+      },
     ],
   },
   {

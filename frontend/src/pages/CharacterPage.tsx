@@ -1,13 +1,13 @@
 import { useState, useEffect, type FormEvent } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { getCharacters, createCharacter, updateCharacter, toggleCharacterFavorite, deleteCharacter } from '../api/characterApi';
 import type { Character, CharacterCreateRequest } from '../types/character';
 import Button from '../components/Button';
-import BackLink from '../components/BackLink';
 import PageHeader from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
 import LoadingSpinner from '../components/LoadingSpinner';
 import CollapsibleFormCard from '../components/CollapsibleFormCard';
+import ConfirmDeleteModal from '../components/ConfirmDeleteModal';
 
 // isFavorite DESC → name ASC 정렬
 function sortCharacters(list: Character[]): Character[] {
@@ -19,7 +19,6 @@ function sortCharacters(list: Character[]): Character[] {
 
 export default function CharacterPage() {
   const { novelId } = useParams<{ novelId: string }>();
-  const navigate = useNavigate();
   const [characters, setCharacters] = useState<Character[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -42,6 +41,11 @@ export default function CharacterPage() {
   const [editSpeechStyle, setEditSpeechStyle] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // 삭제 확인 모달 — 삭제할 항목 ID(null이면 모달 닫힘)
+  const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
     if (!novelId) return;
@@ -129,13 +133,29 @@ export default function CharacterPage() {
     }
   };
 
-  const handleDelete = async (characterId: number) => {
-    if (!window.confirm('이 인물을 삭제하시겠습니까?')) return;
+  const openDeleteModal = (characterId: number) => {
+    setDeleteError('');
+    setDeleteTargetId(characterId);
+  };
+
+  const closeDeleteModal = () => {
+    // 삭제 요청 중에는 배경 클릭으로 닫히지 않게 한다(실패 안내를 놓치지 않도록)
+    if (deleteLoading) return;
+    setDeleteTargetId(null);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (deleteTargetId === null) return;
+    setDeleteLoading(true);
+    setDeleteError('');
     try {
-      await deleteCharacter(characterId);
-      setCharacters((prev) => prev.filter((c) => c.id !== characterId));
+      await deleteCharacter(deleteTargetId);
+      setCharacters((prev) => prev.filter((c) => c.id !== deleteTargetId));
+      setDeleteTargetId(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '삭제 실패');
+      setDeleteError(err instanceof Error ? err.message : '삭제 실패');
+    } finally {
+      setDeleteLoading(false);
     }
   };
 
@@ -143,7 +163,6 @@ export default function CharacterPage() {
 
   return (
     <div className="manage-page">
-      <BackLink label="← 작품으로" onClick={() => navigate(`/novels/${novelId}`)} />
       <PageHeader title="등장인물 관리" />
 
       <CollapsibleFormCard
@@ -243,7 +262,7 @@ export default function CharacterPage() {
                 {editingId !== c.id && (
                   <>
                     <Button variant="secondary" size="sm" onClick={() => startEdit(c)}>수정</Button>
-                    <Button variant="danger" size="sm" onClick={() => handleDelete(c.id)}>삭제</Button>
+                    <Button variant="danger" size="sm" onClick={() => openDeleteModal(c.id)}>삭제</Button>
                   </>
                 )}
               </div>
@@ -298,6 +317,17 @@ export default function CharacterPage() {
           </div>
         ))
       )}
+
+      <ConfirmDeleteModal
+        isOpen={deleteTargetId !== null}
+        title="인물을 삭제하시겠습니까?"
+        description="이 작업은 되돌릴 수 없습니다. 저장된 인물 정보가 완전히 삭제됩니다."
+        onConfirm={handleConfirmDelete}
+        onCancel={closeDeleteModal}
+        isLoading={deleteLoading}
+        error={deleteError}
+        requirePhrase={false}
+      />
 
       {toast && <div className={`toast toast-${toast.type}`}>{toast.message}</div>}
     </div>

@@ -277,6 +277,7 @@ AI가 작가의 "제2의 기억 장치" 역할을 해야 한다.
 
 * Episode Content Copy — 회차 상세 페이지 본문 영역 오른쪽 상단 [📋 본문 복사] 버튼
 * Novel/Episode 삭제 확인 절차 — 삭제 버튼 클릭 시 ConfirmDeleteModal 표시, "삭제하겠습니다" 문구 입력 후 삭제 활성화 (실수 삭제 방지)
+* 인물/세계관 설정 삭제 확인 — 브라우저 기본 확인 창 대신 ConfirmDeleteModal 재사용(`requirePhrase={false}`: 문구 입력 없이 취소/삭제 버튼만 표시), 삭제 실패 시 모달 안에 오류 표시
 * Episode Detail Page AI tools quick scroll — 본문 헤더 [▼ AI 도구로 이동] 버튼, useRef + scrollIntoView smooth scroll
   - navigator.clipboard.writeText 사용, 예외 처리 포함
   - 복사 성공/실패 시 하단 고정 Toast(Snackbar) 표시 (2초 자동 소멸)
@@ -433,7 +434,7 @@ AI가 작가의 "제2의 기억 장치" 역할을 해야 한다.
 * 화면에 표시되는 이름만 변경: AI 회차 요약 → **회차 요약**, AI 등장인물 추출 → **등장인물 추출**, AI 세계관 추출 → **세계관 설정 추출**, AI Writing Assistant(화면에는 대문자로 표시) → **작품 정보 챗봇**
 * 적용 위치: 회차 상세 AI 도구 박스의 섹션 제목·실행 버튼(요약 버튼 "AI 요약 생성" → "회차 요약 생성", 요약 빈 상태 안내 문구 포함), 챗봇 패널(`AiChatPanel`) 헤더(작품 상세·회차 작성/수정 메뉴 공통), 랜딩 페이지 요약 이미지 대체 텍스트
 * 기능 로직·API·컴포넌트/변수명·애널리틱스 이벤트명·AI 프롬프트는 변경 없음. 회차 작성/수정 메뉴의 "AI 채팅" 탭(메뉴 레일·패널 제목)은 이후 **챗봇**으로 변경. 사용량 소진 안내("AI 채팅 횟수")는 유지
-* 챗봇 문구 정리: 질문 입력창 안내 "작품에 대해 질문해 보세요..." → "작품에 대해 질문해 보세요." (뒤의 "Enter로 전송, Shift+Enter로 줄바꿈" 안내는 유지), 요약 미완성 경고에서 "요약이 없는 회차 내용은 AI가 참고할 수 없습니다." 문장을 빼고 "더 정확한 답변을 위해 회차 요약을 추가해 보세요."만 표시
+* 챗봇 문구 정리: 질문 입력창 안내 "작품에 대해 질문해 보세요..." → "작품에 대해 질문해 보세요." (뒤의 "Enter로 전송, Shift+Enter로 줄바꿈" 안내는 유지), 요약 미완성 경고에서 "요약이 없는 회차 내용은 AI가 참고할 수 없습니다." 문장을 빼고 "더 정확한 답변을 위해 회차 요약을 추가해 보세요."만 표시 → 이후 경고 박스("회차 관리로 이동" 버튼 포함) 자체를 제거하고, 대화 시작 전 화면의 간격을 조정
 
 ### 서비스명 NovelNest 통일 (AWS Activate 검증 대응)
 * 목적: 외부 심사(AWS Activate 스타트업 검증)·검색엔진이 서비스 이름을 명확히 확인할 수 있도록 서비스 전체(랜딩페이지·메타데이터·앱 화면·안내 메일)의 서비스명을 영문 **NovelNest**로 통일
@@ -444,6 +445,15 @@ AI가 작가의 "제2의 기억 장치" 역할을 해야 한다.
 * 서비스 전체 통일: 랜딩 밖 화면도 "NovelNest"로 변경 — 로그인(`LoginPage`)·회원가입(`SignupPage`)·비밀번호 찾기(`ForgotPasswordPage`) 브랜드 텍스트, 로그인 후 헤더(`MainLayout`), 오류 화면(`AppErrorBoundary`), PWA `manifest.json`(`name`: "NovelNest - 웹소설 창작 도구", `short_name`: "NovelNest")
 * 백엔드 메일: 이메일 인증 메일(`EmailVerificationService`) 제목 `[NovelNest] 이메일 인증번호`와 본문 브랜드 텍스트, 비밀번호 재설정 메일(`PasswordResetService`) 본문 브랜드 텍스트를 "NovelNest"로 변경(재설정 메일 제목은 이미 `application.yml`에서 `[NovelNest] ...`로 설정되어 있었음)
 * 기능 로직·라우팅·API·DB 변경 없음. 표시 문구만 변경
+
+### 작품 공통 레이아웃 — 좌측 작품 관리 메뉴 바
+
+* 작품 선택 이후 화면에 좌측 공통 메뉴 바(작품 홈 / 회차 관리 / 메모 관리 / 인물 관리 / 세계관 관리 / ← 작품 목록) 추가 — `NovelLayout` + `NovelSidebar`, React Router Nested Routes + `Outlet`, URL 변경 없음
+* 작품 목록·작품 생성은 기존처럼 사이드바 없는 단독 화면(`ContentLayout`)
+* 작품 홈(`NovelDetailPage`)의 2×2 관리 카드와 각 관리 페이지의 "← 작품으로" 버튼 제거(사이드바가 대체), 메뉴 내부 이동 버튼은 유지
+* 회차 상세 2열 전환 기준 1200→1400px(메뉴 바 폭만큼 콘텐츠 영역이 좁아진 데 따른 외부 레이아웃 보정)
+* 회차 작성/수정 화면은 집필 전용 레이아웃 — 좌측 메뉴 바를 렌더링하지 않고(작성: 라우트 handle, 수정: `EpisodeWorkspace` 마운트 동안 `useHideNovelSidebar`), 작업공간 CSS는 사이드바 도입 이전 값(오버레이 전환 1300px, 패널 열림 폭 100vw)으로 원복 → 1300px 초과 창에서 본문·패널·메뉴 레일이 겹침 없이 나란히 배치
+* 자세한 내용: `docs/NOVEL_LAYOUT.md`
 
 ## 아직 구현되지 않음
 

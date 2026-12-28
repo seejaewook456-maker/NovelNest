@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { getContextStats, sendChatMessage } from '../api/chatApi';
 import type { ContextStats, ChatMessage } from '../types/chat';
-import { useNavigate } from 'react-router-dom';
 import { trackEvent } from '../lib/analytics';
 import { ANALYTICS_EVENTS } from '../constants/analyticsEvents';
 import { useAiDailyUsage } from '../hooks/useAiDailyUsage';
@@ -104,8 +103,6 @@ interface AiChatPanelProps {
 // 작품의 AI 채팅 어시스턴트 — NovelDetailPage 전용이었던 로직을 그대로 컴포넌트로 추출해
 // 회차 작성/수정 화면의 작업 패널에서도 동일한 로직·API·디자인으로 재사용한다.
 export default function AiChatPanel({ novelId }: AiChatPanelProps) {
-  const navigate = useNavigate();
-
   const [contextStats, setContextStats] = useState<ContextStats | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputMessage, setInputMessage] = useState('');
@@ -193,10 +190,6 @@ export default function AiChatPanel({ novelId }: AiChatPanelProps) {
   const summaryRatio = contextStats
     ? Math.round((contextStats.summaryCount / Math.max(contextStats.totalEpisodeCount, 1)) * 100)
     : 0;
-  const hasIncompleteSummaries =
-    contextStats !== null &&
-    contextStats.totalEpisodeCount > 0 &&
-    contextStats.summaryCount < contextStats.totalEpisodeCount;
 
   return (
     <div className="ai-section chat-section">
@@ -242,21 +235,6 @@ export default function AiChatPanel({ novelId }: AiChatPanelProps) {
               <span className="progress-bar-label">{summaryRatio}%</span>
             </div>
           )}
-        </div>
-      )}
-
-      {/* 요약 미완성 경고 */}
-      {hasIncompleteSummaries && (
-        <div className="chat-warning">
-          <span className="chat-warning-text">
-            더 정확한 답변을 위해 회차 요약을 추가해 보세요.
-          </span>
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => navigate(`/novels/${novelId}/episodes`)}
-          >
-            회차 관리로 이동
-          </button>
         </div>
       )}
 
