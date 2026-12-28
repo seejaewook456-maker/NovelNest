@@ -1099,13 +1099,16 @@ AiChatPanel (작품 상세/회차 작성/회차 수정 3개 페이지 공유)
 
 ## 페이지 라우팅 구조
 
+> 작품 선택 이후 경로(`/novels/:novelId/**`, `/episodes/**`, `/memos/**`)는 좌측 작품 관리 메뉴 바가 있는
+> 공통 레이아웃(`NovelLayout`) 안에 표시된다. URL은 변경 없음 — 자세한 구조는 `docs/NOVEL_LAYOUT.md` 참고.
+
 | 경로 | 페이지 |
 |---|---|
 | `/login` | 로그인 |
 | `/signup` | 회원가입 |
 | `/novels` | 작품 목록 |
 | `/novels/new` | 작품 생성 |
-| `/novels/:novelId` | 작품 상세 |
+| `/novels/:novelId` | 작품 홈 (작품 소개 + 작품 정보 챗봇, 관리 메뉴는 좌측 메뉴 바) |
 | `/novels/:novelId/episodes` | 회차 목록 (회차 번호 내림차순 — 최신 회차가 맨 위, 페이지당 8개, 프론트 정렬·페이지네이션 — URL 변경 없음, API 응답은 오름차순 유지) |
 | `/novels/:novelId/episodes/new` | 회차 생성 |
 | `/episodes/:episodeId` | 회차 상세/수정/삭제 |

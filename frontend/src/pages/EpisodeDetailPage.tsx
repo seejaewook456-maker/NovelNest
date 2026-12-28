@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, type FormEvent } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useReportNovelId } from '../hooks/useNovelLayout';
 import { getEpisode, deleteEpisode } from '../api/episodeApi';
 import { useEpisodeAutoSave } from '../hooks/useEpisodeAutoSave';
 import type { EpisodeDraft } from '../hooks/useEpisodeAutoSave';
@@ -40,6 +41,8 @@ export default function EpisodeDetailPage() {
   const navigate = useNavigate();
   const [episode, setEpisode] = useState<Episode | null>(null);
   const [error, setError] = useState('');
+  // 작품 공통 레이아웃 사이드바가 이 회차의 작품을 기준으로 표시되도록 알린다(추가 조회 없음)
+  useReportNovelId(episode?.novelId);
   const [isEditing, setIsEditing] = useState(false);
 
   const [editTitle, setEditTitle] = useState('');
@@ -499,9 +502,9 @@ export default function EpisodeDetailPage() {
         </EpisodeWorkspace>
       ) : (
         <>
-        {/* 본문 박스 / AI 도구 박스 — 넓은 화면(1200px~)에서는 좌우 2열(6:4), 좁은 화면에서는 세로 스택 */}
+        {/* 본문 박스 / AI 도구 박스 — 넓은 화면(1400px~, 좌측 작품 메뉴 바 포함)에서는 좌우 2열(6:4), 좁은 화면에서는 세로 스택 */}
         <div className="episode-detail-layout">
-        {/* "← 회차 목록" — 좁은 화면에서는 맨 위에 그대로 표시되고, 1200px 이상에서는
+        {/* "← 회차 목록" — 좁은 화면에서는 맨 위에 그대로 표시되고, 1400px 이상에서는
             CSS로 AI 도구 박스 우측 상단에 재배치된다(컴포넌트 중복 렌더링 없음). */}
         <div className="episode-detail-back-link">
           <BackLink label="← 회차 목록" onClick={() => navigate(`/novels/${episode.novelId}/episodes`)} />

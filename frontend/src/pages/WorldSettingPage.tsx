@@ -1,10 +1,9 @@
 import { useState, useEffect, useMemo, type FormEvent } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { getWorldSettings, createWorldSetting, updateWorldSetting, toggleWorldSettingFavorite, deleteWorldSetting } from '../api/worldSettingApi';
 import type { WorldSetting, WorldSettingCreateRequest, WorldSettingCategory } from '../types/worldsetting';
 import { CATEGORY_LABELS } from '../types/worldsetting';
 import Button from '../components/Button';
-import BackLink from '../components/BackLink';
 import PageHeader from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -26,7 +25,6 @@ function sortSettings(list: WorldSetting[]): WorldSetting[] {
 
 export default function WorldSettingPage() {
   const { novelId } = useParams<{ novelId: string }>();
-  const navigate = useNavigate();
   const [settings, setSettings] = useState<WorldSetting[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -160,7 +158,6 @@ export default function WorldSettingPage() {
 
   return (
     <div className="manage-page">
-      <BackLink label="← 작품으로" onClick={() => navigate(`/novels/${novelId}`)} />
       <PageHeader title="세계관 설정 관리" />
 
       <CollapsibleFormCard

@@ -1,9 +1,8 @@
 import { useState, useEffect, type FormEvent } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { getCharacters, createCharacter, updateCharacter, toggleCharacterFavorite, deleteCharacter } from '../api/characterApi';
 import type { Character, CharacterCreateRequest } from '../types/character';
 import Button from '../components/Button';
-import BackLink from '../components/BackLink';
 import PageHeader from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -19,7 +18,6 @@ function sortCharacters(list: Character[]): Character[] {
 
 export default function CharacterPage() {
   const { novelId } = useParams<{ novelId: string }>();
-  const navigate = useNavigate();
   const [characters, setCharacters] = useState<Character[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -143,7 +141,6 @@ export default function CharacterPage() {
 
   return (
     <div className="manage-page">
-      <BackLink label="← 작품으로" onClick={() => navigate(`/novels/${novelId}`)} />
       <PageHeader title="등장인물 관리" />
 
       <CollapsibleFormCard

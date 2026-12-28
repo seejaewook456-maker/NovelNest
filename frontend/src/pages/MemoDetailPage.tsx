@@ -1,5 +1,6 @@
 import { useState, useEffect, type FormEvent } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useReportNovelId } from '../hooks/useNovelLayout';
 import { getMemo, updateMemo, deleteMemo } from '../api/memoApi';
 import { trackEvent } from '../lib/analytics';
 import { ANALYTICS_EVENTS } from '../constants/analyticsEvents';
@@ -14,6 +15,8 @@ export default function MemoDetailPage() {
   const navigate = useNavigate();
   const [memo, setMemo] = useState<Memo | null>(null);
   const [error, setError] = useState('');
+  // 작품 공통 레이아웃 사이드바가 이 메모의 작품을 기준으로 표시되도록 알린다(추가 조회 없음)
+  useReportNovelId(memo?.novelId);
   const [isEditing, setIsEditing] = useState(false);
 
   const [editTitle, setEditTitle] = useState('');

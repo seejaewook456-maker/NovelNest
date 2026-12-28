@@ -873,13 +873,16 @@ select {
    1행을 단독으로 차지하고, 아래 두 박스(.episode-detail/.episode-ai-tools-box)는 이어서 2행의
    1·2번째 컬럼에 순서대로 배치된다 — 버튼이 본문 박스 좌측 상단 "바깥"에, 박스와는 grid gap만큼
    떨어진 별도의 줄로 표시된다. */
-@media (min-width: 1200px) {
+/* [작품 공통 레이아웃] 좌측 메뉴 바(200px)만큼 콘텐츠 영역이 좁아져, 2열 전환 기준을 기존 1200px에서
+   1400px(=1200 + 메뉴 바 폭)로 올렸다 — 아래 1400px 미디어쿼리 3곳(AI 도구 이동 버튼/회차 목록 버튼/최상단 이동 버튼)도 같은 기준. */
+@media (min-width: 1400px) {
   .episode-detail-layout {
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     align-items: start;
     gap: 32px;
-    width: 100vw;
+    /* 작품 공통 레이아웃의 좌측 메뉴 바 폭만큼 뺀 "콘텐츠 영역" 기준으로 넓힌다(사이드바와 겹침 방지) */
+    width: calc(100vw - var(--novel-sidebar-space, 0px));
     max-width: 1200px;
     position: relative;
     left: 50%;
@@ -954,7 +957,7 @@ select {
    불필요하므로 완전히 숨긴다. 레이아웃 전환 기준(1200px)과 동일한 미디어쿼리를 사용해
    버튼 표시 여부와 2열 전환이 항상 함께 일어나도록 한다. display:none으로 처리해
    공간도 차지하지 않는다. */
-@media (min-width: 1200px) {
+@media (min-width: 1400px) {
   .ai-tools-jump-btn {
     display: none;
   }
@@ -966,7 +969,7 @@ select {
    본문 박스(.episode-detail) 좌측 상단과 수평이 맞으면서도 박스 바깥(위)에 grid gap만큼 띄워
    표시된다. 절대 위치를 쓰지 않으므로 sticky 헤더 등 다른 요소와 겹칠 걱정 없이 항상 본문 박스
    바로 위에 위치한다. */
-@media (min-width: 1200px) {
+@media (min-width: 1400px) {
   .episode-detail-back-link {
     grid-column: 1 / -1;
   }
@@ -979,7 +982,7 @@ select {
 /* AI 도구 박스 하단 "▲ 최상단으로 이동" 버튼 — 데스크톱 2열 레이아웃에서는 본문과 AI 도구가
    이미 나란히 보여 페이지 최상단으로 이동할 필요가 크지 않으므로 숨긴다(.ai-tools-jump-btn과
    동일한 이유·동일한 기준). display:none으로 공간도 차지하지 않는다. */
-@media (min-width: 1200px) {
+@media (min-width: 1400px) {
   .scroll-to-top-btn {
     display: none;
   }
@@ -2147,28 +2150,6 @@ select {
   flex: 1;
 }
 
-/* 요약 미완성 경고 */
-.chat-warning {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--color-warning-light);
-  border: 1px solid var(--color-warning-border);
-  border-radius: 10px;
-  margin-bottom: 12px;
-  flex-wrap: wrap;
-}
-
-.chat-warning-text {
-  font-size: 13px;
-  color: var(--color-warning-hover);
-  line-height: 1.5;
-  flex: 1;
-  min-width: 200px;
-}
-
 /* 대화 영역 */
 .chat-messages {
   min-height: 200px;
@@ -2181,9 +2162,15 @@ select {
   margin-bottom: 12px;
 }
 
-/* 빈 상태 */
+/* 빈 상태 — 대화 시작 전에는 최소 높이를 풀어 추천 질문 아래에 빈 공간이 남지 않게 하고,
+   통계 바·입력창과의 위아래 간격을 24px로 맞춘다. */
+.chat-messages:has(.chat-empty) {
+  min-height: 0;
+  padding-bottom: 0;
+}
+
 .chat-empty {
-  padding: 24px 0 8px;
+  padding: 8px 0 0;
 }
 
 .chat-empty-text {
@@ -3778,5 +3765,182 @@ select {
 
   .landing-final-cta h2 {
     font-size: 21px;
+  }
+}
+
+/* =============================================
+   작품 공통 레이아웃(NovelLayout) — 좌측 작품 관리 메뉴 바 + 우측 콘텐츠
+   docs/NOVEL_LAYOUT.md 참고. 기존 페이지 내부 스타일은 건드리지 않고, 바깥 배치만 정의한다.
+   ============================================= */
+.novel-layout {
+  --novel-sidebar-width: 200px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 우측 콘텐츠 영역 — 기존 .main-content(최대 800px, 가운데 정렬)를 그대로 담는다.
+   회차 상세/작성 화면의 breakout(콘텐츠 영역 기준으로 넓히는 기법)이 계산 오차(스크롤바 폭 등)로
+   몇 px 넘치더라도 가로 스크롤이 생기지 않도록 가로 방향만 잘라낸다(clip은 스크롤 컨테이너를 만들지 않음). */
+.novel-layout-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-x: clip;
+}
+
+.novel-sidebar {
+  background: var(--color-bg-card);
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  overflow-x: auto;
+}
+
+.novel-sidebar-home {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-input);
+  color: var(--color-text-primary);
+  text-decoration: none;
+  flex-shrink: 0;
+  max-width: 180px;
+  transition: background 0.15s;
+}
+
+.novel-sidebar-home:hover:not(.disabled) {
+  background: var(--color-bg-hover);
+}
+
+.novel-sidebar-home.active .novel-sidebar-title {
+  color: var(--color-primary);
+}
+
+.novel-sidebar-home-caption {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  letter-spacing: 0.3px;
+}
+
+.novel-sidebar-title {
+  font-size: 14px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.novel-sidebar-nav {
+  display: flex;
+  gap: 4px;
+}
+
+.novel-sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-input);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+
+.novel-sidebar-item:hover:not(.disabled) {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.novel-sidebar-item.active {
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+}
+
+.novel-sidebar-item.disabled,
+.novel-sidebar-home.disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.novel-sidebar-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.novel-sidebar-back {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 9px 12px;
+  font-size: 13px;
+  color: var(--color-text-muted);
+  text-decoration: none;
+  white-space: nowrap;
+  border-radius: var(--radius-input);
+}
+
+.novel-sidebar-back:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+}
+
+/* 데스크톱 — 좌측 세로 메뉴 바. 기존 상단 바(64px, sticky) 바로 아래에 붙어 스크롤해도 항상 보인다.
+   폭(200px)만큼 콘텐츠 영역이 좁아지므로 --novel-sidebar-space로 breakout 계산에 알려준다. */
+@media (min-width: 1080px) {
+  .novel-layout {
+    --novel-sidebar-space: var(--novel-sidebar-width);
+    flex-direction: row;
+    align-items: flex-start;
+  }
+
+  .novel-sidebar {
+    position: sticky;
+    top: 64px;
+    width: var(--novel-sidebar-width);
+    height: calc(100vh - 64px);
+    flex-shrink: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+    padding: 20px 12px;
+    border-bottom: none;
+    border-right: 1px solid var(--color-border);
+    overflow-x: visible;
+    overflow-y: auto;
+    z-index: 50;
+  }
+
+  .novel-sidebar-home {
+    max-width: none;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--color-border);
+    border-radius: var(--radius-input) var(--radius-input) 0 0;
+  }
+
+  .novel-sidebar-nav {
+    flex-direction: column;
+  }
+
+  .novel-sidebar-back {
+    margin-left: 0;
+    margin-top: auto;
+  }
+
+  .novel-layout-content {
+    align-self: stretch;
+  }
+
+  /* 회차 작성/수정(집필 화면) — 사이드바를 렌더링하지 않으므로 폭 보정도 0으로 되돌린다 */
+  .novel-layout.sidebar-hidden {
+    --novel-sidebar-space: 0px;
   }
 }
