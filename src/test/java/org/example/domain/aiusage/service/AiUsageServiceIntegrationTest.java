@@ -3,21 +3,33 @@ package org.example.domain.aiusage.service;
 import org.example.domain.aiusage.config.AiUsageLimitProperties;
 import org.example.domain.aiusage.entity.AiDailyUsage;
 import org.example.domain.aiusage.enums.AiFeatureType;
+import org.example.domain.aiusage.enums.AiUsagePolicyType;
+import org.example.domain.aiusage.policy.AiUsagePolicyResolver;
 import org.example.domain.aiusage.repository.AiDailyUsageRepository;
+import org.example.domain.user.entity.Provider;
+import org.example.domain.user.entity.User;
+import org.example.domain.user.policy.WelcomeBenefitPolicy;
 import org.example.domain.user.repository.UserRepository;
 import org.example.global.config.ClockConfig;
 import org.example.global.exception.BusinessException;
 import org.example.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,7 +54,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 // TransactionRequiredException이 발생한다 — 그래서 그 테스트만 @Import로 실제 Spring이 관리하는
 // (프록시가 적용되어 @Transactional(REQUIRES_NEW)가 진짜로 동작하는) 빈을 사용한다.
 @DataJpaTest
-@Import({AiUsageService.class, AiDailyUsageRowInitializer.class, AiUsageLimitProperties.class, ClockConfig.class})
+@Import({AiUsageService.class, AiDailyUsageRowInitializer.class, AiUsageLimitProperties.class,
+        AiUsagePolicyResolver.class, WelcomeBenefitPolicy.class, ClockConfig.class})
 class AiUsageServiceIntegrationTest {
 
     @Autowired
@@ -55,111 +68,130 @@ class AiUsageServiceIntegrationTest {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    // 혜택 정보가 없는 사용자 → 기본 이용권
+    private Long persistUser() {
+        return userRepository.save(newUser()).getId();
+    }
+
+    // 동시성 테스트용 — 다른 스레드(별도 트랜잭션)에서도 보이도록 즉시 커밋한다
+    private Long commitUser() {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return tx.execute(status -> userRepository.save(newUser()).getId());
+    }
+
+    private User newUser() {
+        return User.builder().email(UUID.randomUUID() + "@example.com").nickname("작가").provider(Provider.LOCAL).build();
+    }
+
+    private AiUsageService serviceAt(LocalDateTime seoulTime, AiUsageLimitProperties limits) {
+        // 서버 시간대가 UTC여도 KST로 판단하는지 함께 검증하기 위해 Clock의 시간대는 일부러 UTC로 둔다
+        Clock clock = Clock.fixed(seoulTime.atZone(SEOUL).toInstant(), ZoneOffset.UTC);
+        WelcomeBenefitPolicy benefitPolicy = new WelcomeBenefitPolicy(clock);
+        return new AiUsageService(aiDailyUsageRepository, new AiUsagePolicyResolver(limits, benefitPolicy),
+                benefitPolicy, userRepository, new AiDailyUsageRowInitializer(aiDailyUsageRepository));
+    }
+
     private AiUsageService serviceAt(LocalDate date, AiUsageLimitProperties limits) {
-        Clock clock = Clock.fixed(date.atStartOfDay(SEOUL).plusHours(12).toInstant(), SEOUL);
-        return new AiUsageService(aiDailyUsageRepository, limits, userRepository, clock,
-                new AiDailyUsageRowInitializer(aiDailyUsageRepository));
+        return serviceAt(date.atTime(12, 0), limits);
     }
 
     private AiUsageLimitProperties defaultLimits() {
-        AiUsageLimitProperties limits = new AiUsageLimitProperties();
-        limits.setSummary(20);
-        limits.setConflict(15);
-        limits.setCharacter(15);
-        limits.setWorldview(15);
-        limits.setChat(20);
-        return limits;
+        return new AiUsageLimitProperties();
     }
 
-    @Test
-    void 회차_요약을_20회_사용하면_21번째_요청은_차단된다() {
-        Long userId = 1001L;
-        AiUsageService service = serviceAt(LocalDate.of(2026, 7, 29), defaultLimits());
-
-        for (int i = 1; i <= 20; i++) {
-            service.checkAndIncrement(userId, AiFeatureType.EPISODE_SUMMARY);
-        }
-
-        assertThatThrownBy(() -> service.checkAndIncrement(userId, AiFeatureType.EPISODE_SUMMARY))
-                .isInstanceOf(BusinessException.class)
-                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
-                        .isEqualTo(ErrorCode.AI_DAILY_FEATURE_LIMIT_EXCEEDED));
-
-        AiDailyUsage usage = aiDailyUsageRepository
-                .findByUserIdAndUsageDate(userId, LocalDate.of(2026, 7, 29)).orElseThrow();
-        assertThat(usage.getSummaryCount()).isEqualTo(20);
+    // 기존 가입자와 같은 혜택 기간(2026-12-28 ~ 2027-01-27 00:00 미포함)을 가진 사용자
+    private Long persistBenefitUser() {
+        User user = newUser();
+        user.startWelcomeBenefit(LocalDateTime.of(2026, 12, 28, 0, 0), LocalDateTime.of(2027, 1, 27, 0, 0));
+        return userRepository.save(user).getId();
     }
 
-    @Test
-    void 설정_충돌_감지를_15회_사용하면_16번째_요청은_차단된다() {
-        Long userId = 1002L;
-        AiUsageService service = serviceAt(LocalDate.of(2026, 7, 29), defaultLimits());
-
-        for (int i = 1; i <= 15; i++) {
-            service.checkAndIncrement(userId, AiFeatureType.CONFLICT_DETECTION);
+    private void assertLimit(AiUsageService service, Long userId, AiFeatureType feature, int limit) {
+        for (int i = 0; i < limit; i++) {
+            service.reserve(userId, feature);
         }
-
-        assertThatThrownBy(() -> service.checkAndIncrement(userId, AiFeatureType.CONFLICT_DETECTION))
+        assertThatThrownBy(() -> service.reserve(userId, feature))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
                         .isEqualTo(ErrorCode.AI_DAILY_FEATURE_LIMIT_EXCEEDED));
     }
 
-    @Test
-    void 등장인물_추출을_15회_사용하면_16번째_요청은_차단된다() {
-        Long userId = 1003L;
-        AiUsageService service = serviceAt(LocalDate.of(2026, 7, 29), defaultLimits());
+    // 한 기능을 모두 써도 다른 기능은 자기 한도를 그대로 쓸 수 있어야 하므로, 같은 사용자로 연달아 검증한다
+    @ParameterizedTest
+    @CsvSource({"false,3,3,3,3,5", "true,10,10,10,10,20"})
+    void 정책별_한도까지만_실행되고_기능별로_독립적이다(boolean benefit, int summary, int conflict,
+                                           int character, int worldview, int chat) {
+        Long userId = benefit ? persistBenefitUser() : persistUser();
+        AiUsageService service = serviceAt(LocalDate.of(2027, 1, 10), defaultLimits());
 
-        for (int i = 1; i <= 15; i++) {
-            service.checkAndIncrement(userId, AiFeatureType.CHARACTER_EXTRACTION);
-        }
+        assertLimit(service, userId, AiFeatureType.EPISODE_SUMMARY, summary);
+        assertLimit(service, userId, AiFeatureType.CONFLICT_DETECTION, conflict);
+        assertLimit(service, userId, AiFeatureType.CHARACTER_EXTRACTION, character);
+        assertLimit(service, userId, AiFeatureType.WORLDVIEW_EXTRACTION, worldview);
+        assertLimit(service, userId, AiFeatureType.AI_CHAT, chat);
+    }
 
-        assertThatThrownBy(() -> service.checkAndIncrement(userId, AiFeatureType.CHARACTER_EXTRACTION))
-                .isInstanceOf(BusinessException.class);
+    // 조회와 실제 실행 제한이 경계 시각에서 항상 같은 정책을 쓰는지 확인한다
+    @ParameterizedTest
+    @CsvSource({
+            "2026-12-28T00:00:00,WELCOME,10,30",
+            "2026-12-29T00:00:00,WELCOME,10,29",
+            "2027-01-26T23:59:59,WELCOME,10,1",
+            "2027-01-27T00:00:00,BASIC,3,0",
+            "2027-01-27T00:00:01,BASIC,3,0"})
+    void 혜택_종료_시점부터_조회와_실행_모두_기본_이용권으로_전환된다(LocalDateTime now, AiUsagePolicyType policy,
+                                                      int limit, int remainingDays) {
+        Long userId = persistBenefitUser();
+        AiUsageService service = serviceAt(now, defaultLimits());
+
+        var response = service.getDailyUsage(userRepository.findById(userId).orElseThrow().getEmail());
+        assertThat(response.getPolicy()).isEqualTo(policy);
+        assertThat(response.getWelcomeBenefit().isActive()).isEqualTo(policy == AiUsagePolicyType.WELCOME);
+        assertThat(response.getWelcomeBenefit().getRemainingDays()).isEqualTo(remainingDays);
+        assertThat(response.getWelcomeBenefit().getExpiresAt()).isEqualTo("2027-01-27T00:00:00+09:00");
+        assertThat(response.getSummary().getLimit()).isEqualTo(limit);
+        assertThat(response.getSummary().getBasicLimit()).isEqualTo(3);
+        assertThat(response.getChat().getBasicLimit()).isEqualTo(5);
+        assertThat(response.getNextResetAt().toLocalDateTime())
+                .isEqualTo(now.toLocalDate().plusDays(1).atStartOfDay());
+
+        assertLimit(service, userId, AiFeatureType.EPISODE_SUMMARY, limit);
     }
 
     @Test
-    void 세계관_추출을_15회_사용하면_16번째_요청은_차단된다() {
-        Long userId = 1004L;
-        AiUsageService service = serviceAt(LocalDate.of(2026, 7, 29), defaultLimits());
+    void 혜택_마지막_날_시작한_요청이_자정_후_실패하면_마지막_날_사용량이_복구된다() {
+        Long userId = persistBenefitUser();
+        AiUsageReservation reservation = serviceAt(LocalDateTime.of(2027, 1, 26, 23, 59, 59), defaultLimits())
+                .reserve(userId, AiFeatureType.AI_CHAT);
+        AiUsageService nextDay = serviceAt(LocalDateTime.of(2027, 1, 27, 0, 0, 5), defaultLimits());
+        nextDay.reserve(userId, AiFeatureType.AI_CHAT);
 
-        for (int i = 1; i <= 15; i++) {
-            service.checkAndIncrement(userId, AiFeatureType.WORLDVIEW_EXTRACTION);
-        }
+        assertThat(nextDay.release(reservation)).isTrue();
 
-        assertThatThrownBy(() -> service.checkAndIncrement(userId, AiFeatureType.WORLDVIEW_EXTRACTION))
-                .isInstanceOf(BusinessException.class);
-    }
-
-    @Test
-    void AI_챗봇을_20회_사용하면_21번째_요청은_차단된다() {
-        Long userId = 1005L;
-        AiUsageService service = serviceAt(LocalDate.of(2026, 7, 29), defaultLimits());
-
-        for (int i = 1; i <= 20; i++) {
-            service.checkAndIncrement(userId, AiFeatureType.AI_CHAT);
-        }
-
-        assertThatThrownBy(() -> service.checkAndIncrement(userId, AiFeatureType.AI_CHAT))
-                .isInstanceOf(BusinessException.class)
-                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
-                        .isEqualTo(ErrorCode.AI_DAILY_FEATURE_LIMIT_EXCEEDED));
+        assertThat(aiDailyUsageRepository.findByUserIdAndUsageDate(userId, LocalDate.of(2027, 1, 26))
+                .orElseThrow().getChatCount()).isZero();
+        assertThat(aiDailyUsageRepository.findByUserIdAndUsageDate(userId, LocalDate.of(2027, 1, 27))
+                .orElseThrow().getChatCount()).isEqualTo(1);
     }
 
     @Test
     void Asia_Seoul_기준_날짜가_바뀌면_새_날짜로_다시_사용할_수_있다() {
-        Long userId = 1007L;
+        Long userId = persistUser();
         AiUsageLimitProperties limits = defaultLimits();
-        limits.setSummary(1); // 하루 1회로 좁혀 경계를 쉽게 확인
+        limits.getBasic().setSummary(1); // 하루 1회로 좁혀 경계를 쉽게 확인
 
         AiUsageService day1Service = serviceAt(LocalDate.of(2026, 7, 29), limits);
-        day1Service.checkAndIncrement(userId, AiFeatureType.EPISODE_SUMMARY);
-        assertThatThrownBy(() -> day1Service.checkAndIncrement(userId, AiFeatureType.EPISODE_SUMMARY))
+        day1Service.reserve(userId, AiFeatureType.EPISODE_SUMMARY);
+        assertThatThrownBy(() -> day1Service.reserve(userId, AiFeatureType.EPISODE_SUMMARY))
                 .isInstanceOf(BusinessException.class);
 
         // 다음날(Asia/Seoul 기준)로 넘어간 새 Clock으로 같은 사용자가 다시 호출 — 새 행이 생성되어 허용되어야 한다.
         AiUsageService day2Service = serviceAt(LocalDate.of(2026, 7, 30), limits);
-        day2Service.checkAndIncrement(userId, AiFeatureType.EPISODE_SUMMARY);
+        day2Service.reserve(userId, AiFeatureType.EPISODE_SUMMARY);
 
         AiDailyUsage day1Usage = aiDailyUsageRepository.findByUserIdAndUsageDate(userId, LocalDate.of(2026, 7, 29)).orElseThrow();
         AiDailyUsage day2Usage = aiDailyUsageRepository.findByUserIdAndUsageDate(userId, LocalDate.of(2026, 7, 30)).orElseThrow();
@@ -170,12 +202,12 @@ class AiUsageServiceIntegrationTest {
     @Test
     void 다른_사용자의_사용량은_서로_섞이지_않는다() {
         AiUsageService service = serviceAt(LocalDate.of(2026, 7, 29), defaultLimits());
-        Long userA = 1008L;
-        Long userB = 1009L;
+        Long userA = persistUser();
+        Long userB = persistUser();
 
-        service.checkAndIncrement(userA, AiFeatureType.EPISODE_SUMMARY);
-        service.checkAndIncrement(userA, AiFeatureType.EPISODE_SUMMARY);
-        service.checkAndIncrement(userB, AiFeatureType.EPISODE_SUMMARY);
+        service.reserve(userA, AiFeatureType.EPISODE_SUMMARY);
+        service.reserve(userA, AiFeatureType.EPISODE_SUMMARY);
+        service.reserve(userB, AiFeatureType.EPISODE_SUMMARY);
 
         AiDailyUsage usageA = aiDailyUsageRepository.findByUserIdAndUsageDate(userA, LocalDate.of(2026, 7, 29)).orElseThrow();
         AiDailyUsage usageB = aiDailyUsageRepository.findByUserIdAndUsageDate(userB, LocalDate.of(2026, 7, 29)).orElseThrow();
@@ -184,13 +216,13 @@ class AiUsageServiceIntegrationTest {
     }
 
     // 동시 요청에서도 제한을 초과하지 않는지 — 같은 사용자에 대해 한도(AiUsageLimitProperties 기본값인
-    // summary=20)보다 많은(50) 스레드가 동시에 checkAndIncrement를 호출해도, 성공은 정확히 한도만큼만
+    // 기본 이용권 summary=3)보다 많은(50) 스레드가 동시에 reserve를 호출해도, 성공은 정확히 한도만큼만
     // 일어나야 한다. 실제 스레드 풀에서 실행되므로 Spring이 관리하는(=@Transactional이 실제로 적용되는)
     // managedAiUsageService를 사용한다.
     @Test
     void 동시_요청에서도_제한_횟수를_초과하지_않는다() throws InterruptedException {
-        Long userId = 1010L;
-        int limit = 20; // AiUsageLimitProperties 기본값(summary)
+        Long userId = commitUser();
+        int limit = 3; // 기본 이용권(summary)
         int concurrentRequests = 50;
 
         ExecutorService executor = Executors.newFixedThreadPool(concurrentRequests);
@@ -205,7 +237,7 @@ class AiUsageServiceIntegrationTest {
                     readyLatch.countDown();
                     try {
                         startLatch.await();
-                        managedAiUsageService.checkAndIncrement(userId, AiFeatureType.EPISODE_SUMMARY);
+                        managedAiUsageService.reserve(userId, AiFeatureType.EPISODE_SUMMARY);
                         successCount.incrementAndGet();
                     } catch (BusinessException e) {
                         blockedCount.incrementAndGet();

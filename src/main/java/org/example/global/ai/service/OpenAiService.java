@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.example.global.ai.config.OpenAiConfig;
 import org.example.global.ai.dto.OpenAiRequestDto;
 import org.example.global.ai.dto.OpenAiResponseDto;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -51,6 +52,7 @@ public class OpenAiService {
                     .retrieve()
                     .body(OpenAiResponseDto.class);
 
+            logTokenUsage(response);
             return response.getFirstText();
         } catch (IllegalArgumentException e) {
             throw e;
@@ -63,5 +65,16 @@ public class OpenAiService {
             Sentry.captureException(e);
             throw new IllegalArgumentException("AI 요약 생성 중 오류가 발생했습니다: " + e.getMessage());
         }
+    }
+
+    // 기능별 토큰 사용량 기록 — 숫자만 남기며 프롬프트·본문·응답 내용은 기록하지 않는다.
+    // 파싱에 실패한 요청도 비용은 발생하므로, 결과 처리 전에 남긴다. 금액은 단가에 따라 달라져 계산하지 않는다.
+    private void logTokenUsage(OpenAiResponseDto response) {
+        if (response == null || response.getUsage() == null) {
+            return;
+        }
+        log.info("OpenAI token usage. feature={}, requestId={}, model={}, inputTokens={}, outputTokens={}",
+                MDC.get(AiExtractionExecutor.MDC_FEATURE), MDC.get(AiExtractionExecutor.MDC_REQUEST_ID),
+                openAiConfig.getModel(), response.getUsage().getInputTokens(), response.getUsage().getOutputTokens());
     }
 }

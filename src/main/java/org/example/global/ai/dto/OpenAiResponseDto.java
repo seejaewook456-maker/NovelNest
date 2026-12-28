@@ -13,6 +13,10 @@ public class OpenAiResponseDto {
     @JsonProperty("output")
     private List<Output> output;
 
+    // 토큰 사용량 — 비용 분석용 로그에만 사용한다. 응답에 없으면 null
+    @JsonProperty("usage")
+    private Usage usage;
+
     // AI 응답에서 텍스트를 꺼내는 헬퍼 메서드
     public String getFirstText() {
         if (output == null || output.isEmpty()) {
@@ -23,6 +27,15 @@ public class OpenAiResponseDto {
             throw new IllegalArgumentException("AI 응답 내용이 비어 있습니다.");
         }
         return contentList.get(0).getText();
+    }
+
+    @Getter
+    public static class Usage {
+        @JsonProperty("input_tokens")
+        private Integer inputTokens;
+
+        @JsonProperty("output_tokens")
+        private Integer outputTokens;
     }
 
     @Getter

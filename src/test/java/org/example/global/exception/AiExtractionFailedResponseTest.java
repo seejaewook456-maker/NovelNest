@@ -26,7 +26,7 @@ class AiExtractionFailedResponseTest {
         assertThat(body.get("success").asBoolean()).isFalse();
         assertThat(body.get("code").asText()).isEqualTo("AI_RESPONSE_PARSE_FAILED");
         assertThat(body.get("message").asText())
-                .isEqualTo("AI 추출 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요.");
+                .isEqualTo("AI 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요.");
         assertThat(body.get("data").get("usageRestored").asBoolean()).isTrue();
     }
 

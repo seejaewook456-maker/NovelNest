@@ -2,9 +2,7 @@ package org.example.domain.episodesummary.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.example.domain.airatelimit.service.AiRateLimitService;
 import org.example.domain.aiusage.enums.AiFeatureType;
-import org.example.domain.aiusage.service.AiUsageService;
 import org.example.domain.episode.entity.Episode;
 import org.example.domain.episode.repository.EpisodeRepository;
 import org.example.domain.episodesummary.dto.EpisodeSummaryResponseDto;
@@ -13,9 +11,11 @@ import org.example.domain.episodesummary.repository.EpisodeSummaryRepository;
 import org.example.domain.novel.entity.Novel;
 import org.example.domain.user.entity.User;
 import org.example.domain.user.repository.UserRepository;
+import org.example.global.ai.service.AiExtractionExecutor;
 import org.example.global.ai.service.OpenAiService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Optional;
 
@@ -33,38 +33,47 @@ public class EpisodeSummaryService {
     private final EpisodeRepository episodeRepository;
     private final UserRepository userRepository;
     private final OpenAiService openAiService;
-    private final AiUsageService aiUsageService;
-    private final AiRateLimitService aiRateLimitService;
+    private final AiExtractionExecutor aiExecutor;
+    private final TransactionTemplate transactionTemplate;
 
     // 요약 생성 (없으면 insert, 있으면 update — upsert)
-    @Transactional
+    // 메서드 전체를 하나의 트랜잭션으로 묶지 않고 "조회 → AI 호출 → 저장"으로 나눈다.
+    // AI 응답을 기다리는 동안 DB 커넥션을 붙잡지 않고, 저장 커밋 실패까지 실행기가 감지해 이용권을 되돌릴 수 있다.
     public EpisodeSummaryResponseDto generateSummary(String email, Long episodeId) {
-        User user = findUserByEmail(email);
-        Episode episode = findEpisodeById(episodeId);
-        validateOwner(episode.getNovel(), user);
+        SummaryTarget target = transactionTemplate.execute(status -> {
+            User user = findUserByEmail(email);
+            Episode episode = findEpisodeById(episodeId);
+            validateOwner(episode.getNovel(), user);
+            return new SummaryTarget(user.getId(), episode.getNovel().getId(), episode);
+        });
 
-        // 분당 Rate Limit → 하루 사용량 제한 순으로 검사한 뒤에만 OpenAI를 호출한다.
-        aiRateLimitService.checkAndRecord(user.getId());
-        aiUsageService.checkAndIncrement(user.getId(), AiFeatureType.EPISODE_SUMMARY);
-        String summaryText = openAiService.generateText(SUMMARY_INSTRUCTIONS, episode.getContent());
+        // 분당 Rate Limit → 이용권 1회 예약 → AI 호출·저장. 실패하면 예약한 이용권을 되돌린다.
+        return aiExecutor.run(AiFeatureType.EPISODE_SUMMARY, target.userId(), target.novelId(), episodeId, () -> {
+            String summaryText = AiExtractionExecutor.callAi(
+                    () -> openAiService.generateText(SUMMARY_INSTRUCTIONS, target.episode().getContent()));
+            EpisodeSummary saved = transactionTemplate.execute(status -> saveSummary(target.episode(), summaryText));
 
-        // 기존 요약이 있으면 덮어쓰고, 없으면 새로 저장
+            log.info("Episode summary generated. episodeId={}, userId={}", episodeId, target.userId());
+            return EpisodeSummaryResponseDto.from(saved);
+        });
+    }
+
+    private record SummaryTarget(Long userId, Long novelId, Episode episode) {
+    }
+
+    // 기존 요약이 있으면 덮어쓰고, 없으면 새로 저장
+    private EpisodeSummary saveSummary(Episode episode, String summaryText) {
         Optional<EpisodeSummary> existing = episodeSummaryRepository.findByEpisode(episode);
-        EpisodeSummary episodeSummary;
         if (existing.isPresent()) {
-            episodeSummary = existing.get();
-            episodeSummary.updateSummary(summaryText);
-        } else {
-            episodeSummary = episodeSummaryRepository.save(
-                    EpisodeSummary.builder()
-                            .episode(episode)
-                            .summary(summaryText)
-                            .build()
-            );
+            existing.get().updateSummary(summaryText);
+            return existing.get();
         }
-
-        log.info("Episode summary generated. episodeId={}, userId={}", episodeId, user.getId());
-        return EpisodeSummaryResponseDto.from(episodeSummary);
+        return episodeSummaryRepository.save(
+                EpisodeSummary.builder()
+                        .episode(episode)
+                        .summary(summaryText)
+                        .build()
+        );
     }
 
     @Transactional(readOnly = true)

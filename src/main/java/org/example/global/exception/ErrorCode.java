@@ -68,19 +68,19 @@ public enum ErrorCode {
     // AI 하루 사용량 제한 — 기본 메시지는 fallback이며, 실제로는 기능명을 담은 커스텀 메시지로 던진다
     // (AiUsageService 참고). EMAIL_CODE_RESEND_TOO_SOON과 동일하게 429 Too Many Requests를 사용한다.
     AI_DAILY_FEATURE_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "AI_DAILY_FEATURE_LIMIT_EXCEEDED",
-            "오늘 사용할 수 있는 AI 기능 이용 횟수를 모두 사용했습니다. AI 도구 이용권은 매일 00:00에 충전됩니다."),
+            "오늘의 AI 기능 이용권을 모두 사용했습니다. AI 도구 이용권은 매일 00:00에 충전됩니다."),
 
     // AI 분당 Rate Limit(최근 60초 Sliding Window, 5개 AI 기능 전체 요청 합계 기준) 초과.
     // AiRateLimitService 참고. EMAIL_CODE_RESEND_TOO_SOON과 동일하게 429 Too Many Requests를 사용한다.
     AI_RATE_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "AI_RATE_LIMIT_EXCEEDED",
             "AI 요청이 너무 많습니다. 잠시 후 다시 시도해주세요."),
 
-    // AI 추출(등장인물/세계관) 실패 — AiExtractionExecutor 참고.
+    // AI 기능 실패 — AiExtractionExecutor 참고.
     // 사용자 요청의 잘못이 아니라 서버 측(외부 AI 응답 처리) 실패이므로 외부 서비스 실패인 EMAIL_SEND_FAILED와 같이
     // 500을 사용한다(502/504는 리버스 프록시가 자체 오류 페이지로 응답 본문을 바꿀 수 있어 피한다).
     // 메시지는 사용자에게 그대로 보여주는 안내문이며, 내부 예외 메시지·AI 응답 원문은 절대 담지 않는다.
     AI_RESPONSE_PARSE_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "AI_RESPONSE_PARSE_FAILED",
-            "AI 추출 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요."),
+            "AI 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요."),
     AI_REQUEST_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "AI_REQUEST_FAILED",
             "AI 서버와 통신하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요."),
     // 같은 회차에 대한 같은 추출이 아직 처리 중인데 다시 요청한 경우(중복 클릭·다른 탭 등)

@@ -7,8 +7,8 @@ public enum AiFeatureType {
     EPISODE_SUMMARY("회차 요약"),
     CONFLICT_DETECTION("설정 충돌 감지"),
     CHARACTER_EXTRACTION("등장인물 추출"),
-    WORLDVIEW_EXTRACTION("세계관 추출"),
-    AI_CHAT("AI 챗봇");
+    WORLDVIEW_EXTRACTION("세계관 설정 추출"),
+    AI_CHAT("작품 정보 챗봇");
 
     private final String label;
 

@@ -2,6 +2,7 @@ package org.example.domain.aiusage.service;
 
 import lombok.Getter;
 import org.example.domain.aiusage.enums.AiFeatureType;
+import org.example.domain.aiusage.enums.AiUsagePolicyType;
 
 import java.time.LocalDate;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -16,12 +17,14 @@ public class AiUsageReservation {
     private final Long userId;
     private final AiFeatureType featureType;
     private final LocalDate usageDate;
+    private final AiUsagePolicyType policy; // 예약 시점에 적용된 정책(로그 집계용)
     private final AtomicBoolean released = new AtomicBoolean(false);
 
-    AiUsageReservation(Long userId, AiFeatureType featureType, LocalDate usageDate) {
+    AiUsageReservation(Long userId, AiFeatureType featureType, LocalDate usageDate, AiUsagePolicyType policy) {
         this.userId = userId;
         this.featureType = featureType;
         this.usageDate = usageDate;
+        this.policy = policy;
     }
 
     // 처음 호출될 때만 true — 이후 호출은 false(이미 해제 처리됨)

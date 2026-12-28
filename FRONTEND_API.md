@@ -731,7 +731,7 @@ Authorization: Bearer {accessToken}
 
 ```json
 { "success": false, "code": "AI_RESPONSE_PARSE_FAILED",
-  "message": "AI 추출 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요.",
+  "message": "AI 결과를 처리하는 중 일시적인 문제가 발생했습니다. 다시 실행해 주세요.",
   "data": { "usageRestored": true } }
 ```
 `data.usageRestored`가 `true`면 이번 요청의 이용권은 차감되지 않았다(성공한 요청만 1회 차감).
@@ -1017,17 +1017,27 @@ Authorization: Bearer {accessToken}
 {
   "message": "AI 사용량 조회 성공",
   "data": {
-    "usageDate": "2026-07-29",
+    "usageDate": "2026-12-28",
     "timezone": "Asia/Seoul",
-    "nextResetAt": "2026-07-30T00:00:00+09:00",
-    "summary": { "used": 1, "remaining": 19, "limit": 20 },
-    "conflict": { "used": 1, "remaining": 14, "limit": 15 },
-    "character": { "used": 1, "remaining": 14, "limit": 15 },
-    "worldview": { "used": 1, "remaining": 14, "limit": 15 },
-    "chat": { "used": 2, "remaining": 18, "limit": 20 }
+    "nextResetAt": "2026-12-29T00:00:00+09:00",
+    "policy": "WELCOME",
+    "welcomeBenefit": {
+      "active": true,
+      "startedAt": "2026-12-28T00:00:00+09:00",
+      "expiresAt": "2027-01-27T00:00:00+09:00",
+      "remainingDays": 30
+    },
+    "summary": { "used": 1, "remaining": 9, "limit": 10, "basicLimit": 3 },
+    "conflict": { "used": 0, "remaining": 10, "limit": 10, "basicLimit": 3 },
+    "character": { "used": 0, "remaining": 10, "limit": 10, "basicLimit": 3 },
+    "worldview": { "used": 0, "remaining": 10, "limit": 10, "basicLimit": 3 },
+    "chat": { "used": 2, "remaining": 18, "limit": 20, "basicLimit": 5 }
   }
 }
 ```
+
+혜택이 끝난 계정은 `policy: "BASIC"`, `welcomeBenefit.active: false`, `remainingDays: 0`, 한도 3/3/3/3/5로 내려온다.
+이때도 과거 `startedAt`/`expiresAt`은 남아 있으므로 안내문 표시는 반드시 `active`로 판단한다.
 
 전체 합계 제한은 없다 — 각 기능의 `remaining`은 그 기능 자체의 잔여 횟수 그대로다. 프론트엔드는 이
 값을 그대로 표시하면 되고, 별도로 다시 계산하지 않는다.
@@ -1042,7 +1052,7 @@ Authorization: Bearer {accessToken}
 {
   "success": false,
   "code": "AI_DAILY_FEATURE_LIMIT_EXCEEDED",
-  "message": "오늘 사용할 수 있는 회차 요약 횟수를 모두 사용했습니다. AI 도구 이용권은 매일 00:00에 충전됩니다."
+  "message": "오늘의 회차 요약 이용권을 모두 사용했습니다. AI 도구 이용권은 매일 00:00에 충전됩니다."
 }
 ```
 
@@ -1067,16 +1077,25 @@ Authorization: Bearer {accessToken}
 코드 변경 없이 자동으로 처리된다. 카운트다운 등 추가 UI는 없다. 자세한 내용은 백엔드
 `docs/AI_RATE_LIMIT.md` 참고.
 
+### AI 실행 실패 응답 (5개 기능 공통, 2026-12-28~)
+
+`AI_RESPONSE_PARSE_FAILED` / `AI_REQUEST_FAILED`(500)와 `data.usageRestored`가 요약·충돌 감지·챗봇에도 적용된다.
+`usageRestored`가 `true`면 "이번 요청에 대한 이용권은 차감되지 않았습니다."를 함께 보여준다(`toAiErrorMessage`).
+
 ### 프론트 연동 흐름
 
 ```
-useAiDailyUsage() (여러 컴포넌트가 공유하는 훅)
-→ 최초 마운트 시 GET /api/ai/usage/daily 1회 조회 (aiUsageStore에 캐시)
-→ AI 실행 성공/실패 직후 refetch() 호출 → store가 갱신되며 이를 구독 중인 모든 컴포넌트가 즉시 리렌더
+useAiDailyUsage() (여러 컴포넌트가 공유하는 훅, aiUsageStore 구독)
+→ 화면 진입·이동 시 조회(30초 이내 값은 재사용)
+→ AI 성공/실패 직후 reportAiSuccess() / reportAiFailure()가 재조회 + GA4 이벤트 전송
+→ 탭 복귀 시(30초 이상 지난 경우), nextResetAt 도달 시 1회 재조회 — 주기적 폴링 없음
+→ 이용권 값만 갱신하므로 작성 중인 본문·대화·AI 결과·스크롤에는 영향이 없다
+→ 다른 계정으로 로그인하면 이전 사용자의 값은 버린다
 
 EpisodeDetailPage (AI 도구 4종)
 → 각 섹션에 <AiUsageHint detail={aiUsage?.summary|conflict|character|worldview} .../> 표시
 → remaining <= 0이면 실행 버튼 disabled
+→ 충전 안내 아래 <WelcomeBenefitNotice usage={aiUsage} /> — welcomeBenefit.active일 때만 렌더링
 
 AiChatPanel (작품 상세/회차 작성/회차 수정 3개 페이지 공유)
 → <AiUsageHint detail={aiUsage?.chat} .../> 표시
@@ -1090,7 +1109,10 @@ AiChatPanel (작품 상세/회차 작성/회차 수정 3개 페이지 공유)
 | `src/types/aiUsage.ts` | `AiDailyUsage`/`AiUsageDetail` 타입 |
 | `src/api/aiUsageApi.ts` | `GET /api/ai/usage/daily` 호출 |
 | `src/state/aiUsageStore.ts` | 여러 컴포넌트가 공유하는 조회 결과 캐시(pub-sub) — `sessionExpired.ts`와 동일한 패턴 |
-| `src/hooks/useAiDailyUsage.ts` | 공통 훅(`usage`/`loading`/`error`/`refetch`) |
+| `src/hooks/useAiDailyUsage.ts` | 공통 훅(`usage`/`loading`/`error`) |
+| `src/lib/aiUsageReporting.ts` | AI 실행 후 이용권 재조회 + 분석 이벤트 전송 |
+| `src/constants/aiFeatures.ts` | 기능 표시 이름, 소진 안내 문구 |
+| `src/components/WelcomeBenefitNotice.tsx` | 신규 가입자 혜택 안내문 |
 | `src/components/AiUsageHint.tsx` | "오늘 남은 횟수" 표시 공통 컴포넌트 (로딩/에러/소진 상태 포함) |
 | `src/pages/EpisodeDetailPage.tsx` | AI 도구 4종 섹션에 훅/컴포넌트 적용 |
 | `src/components/AiChatPanel.tsx` | 챗봇 입력 제한에 훅/컴포넌트 적용 |
@@ -1175,12 +1197,15 @@ function PrivateRoute({ children }) {
 | `ai_conflict_check_run` | `EpisodeDetailPage` (설정 충돌 감지) | |
 | `ai_character_extract_run` | `EpisodeDetailPage` (등장인물 추출) | |
 | `ai_worldview_extract_run` | `EpisodeDetailPage` (세계관 설정 추출) | |
-| `ai_chat_message_send` | `AiChatPanel` (채팅 전송 성공) | |
+| `ai_chat_message_send` | `AiChatPanel` (채팅 전송 성공) | `ai_feature`, `usage_policy` (AI 성공 이벤트 5종 공통) |
+| `ai_run_failed` | 5개 AI 기능 실패 | `ai_feature`, `usage_policy`, `error_code` |
+| `ai_usage_depleted` | 성공한 실행으로 마지막 이용권을 사용 | `ai_feature`, `usage_policy` |
+| `ai_usage_blocked` | 이용권이 없어 서버가 429로 거절 | `ai_feature`, `usage_policy` |
 | `account_delete` | `NovelListPage` (회원 탈퇴 성공) | |
 
 ### 개인정보 보호
 
-이벤트 파라미터에는 이메일, Access/Refresh Token, providerId, 사용자 ID, 소설 제목/본문, AI 질문/응답, 등장인물/세계관 정보 등 사용자 콘텐츠·개인정보를 절대 포함하지 않는다. 위 표의 이벤트는 `method` 외에는 파라미터 없이 전송된다.
+이벤트 파라미터에는 이메일, Access/Refresh Token, providerId, 사용자 ID, 소설 제목/본문, AI 질문/응답, 등장인물/세계관 정보 등 사용자 콘텐츠·개인정보를 절대 포함하지 않는다. 위 표의 이벤트는 `method`, `ai_feature`(기능 종류), `usage_policy`(BASIC/WELCOME), `error_code`(서버 오류 코드) 외에는 파라미터 없이 전송된다.
 
 ### 환경변수
 

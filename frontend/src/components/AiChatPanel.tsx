@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { getContextStats, sendChatMessage } from '../api/chatApi';
 import type { ContextStats, ChatMessage } from '../types/chat';
-import { trackEvent } from '../lib/analytics';
+import { reportAiFailure, reportAiSuccess } from '../lib/aiUsageReporting';
+import { toAiErrorMessage } from '../lib/extractionFailure';
 import { ANALYTICS_EVENTS } from '../constants/analyticsEvents';
+import { depletedMessage } from '../constants/aiFeatures';
 import { useAiDailyUsage } from '../hooks/useAiDailyUsage';
 import AiUsageHint from './AiUsageHint';
 import AiUsageRechargeNote from './AiUsageRechargeNote';
@@ -114,7 +116,7 @@ export default function AiChatPanel({ novelId }: AiChatPanelProps) {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const { usage: aiUsage, loading: aiUsageLoading, error: aiUsageError, refetch: refetchAiUsage } = useAiDailyUsage();
+  const { usage: aiUsage, loading: aiUsageLoading, error: aiUsageError } = useAiDailyUsage();
   // 사용량을 아직 못 불러온 상태(로딩/오류)에서는 무제한으로 간주하지 않고 보수적으로 전송을 막는다.
   const canSendChat = !!aiUsage && aiUsage.chat.remaining > 0;
 
@@ -156,13 +158,10 @@ export default function AiChatPanel({ novelId }: AiChatPanelProps) {
         content: answer,
       };
       setMessages(prev => [...prev, assistantMsg]);
-      trackEvent(ANALYTICS_EVENTS.AI_CHAT_MESSAGE_SEND);
-      void refetchAiUsage();
+      reportAiSuccess(ANALYTICS_EVENTS.AI_CHAT_MESSAGE_SEND, 'chat');
     } catch (err) {
-      setChatError(err instanceof Error ? err.message : 'AI 답변 생성에 실패했습니다.');
-      // 사용량이 서버에서 이미 차감된 뒤 실패했을 수도 있으므로(오늘 이용 가능 횟수 초과 포함)
-      // 항상 최신값으로 다시 맞춘다.
-      void refetchAiUsage();
+      setChatError(toAiErrorMessage(err, 'AI 답변 생성에 실패했습니다.'));
+      reportAiFailure(err, 'chat');
     } finally {
       setIsChatLoading(false);
     }
@@ -200,7 +199,7 @@ export default function AiChatPanel({ novelId }: AiChatPanelProps) {
         detail={aiUsage?.chat}
         loading={aiUsageLoading}
         error={aiUsageError}
-        depletedMessage="오늘 이용 가능한 AI 채팅 횟수를 모두 사용했습니다."
+        feature="chat"
       />
 
       {/* AI 데이터 현황 */}
@@ -308,9 +307,9 @@ export default function AiChatPanel({ novelId }: AiChatPanelProps) {
           onChange={e => setInputMessage(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={
-            canSendChat
-              ? '작품에 대해 질문해 보세요. (Enter로 전송, Shift+Enter로 줄바꿈)'
-              : '오늘 이용 가능한 AI 채팅 횟수를 모두 사용했습니다.'
+            aiUsage && !canSendChat
+              ? depletedMessage('chat')
+              : '작품에 대해 질문해 보세요. (Enter로 전송, Shift+Enter로 줄바꿈)'
           }
           rows={3}
           disabled={isChatLoading || !canSendChat}

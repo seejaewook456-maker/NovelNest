@@ -2,9 +2,7 @@ package org.example.domain.chat.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.example.domain.airatelimit.service.AiRateLimitService;
 import org.example.domain.aiusage.enums.AiFeatureType;
-import org.example.domain.aiusage.service.AiUsageService;
 import org.example.domain.chat.dto.ChatResponseDto;
 import org.example.domain.chat.dto.ContextStatsDto;
 import org.example.domain.character.repository.CharacterRepository;
@@ -20,10 +18,12 @@ import org.example.global.ai.context.EpisodeSummaryContext;
 import org.example.global.ai.context.NovelAiContext;
 import org.example.global.ai.context.NovelAiContextService;
 import org.example.global.ai.context.WorldSettingContext;
+import org.example.global.ai.service.AiExtractionExecutor;
 import org.example.global.ai.service.OpenAiService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 
@@ -67,29 +67,34 @@ public class ChatService {
     private final UserRepository userRepository;
     private final NovelAiContextService novelAiContextService;
     private final OpenAiService openAiService;
-    private final AiUsageService aiUsageService;
-    private final AiRateLimitService aiRateLimitService;
+    private final AiExtractionExecutor aiExecutor;
+    private final TransactionTemplate transactionTemplate;
 
     @Value("${app.ai.chat.max-output-tokens}")
     private int chatMaxOutputTokens;
 
     // 작가 질문에 AI가 컨텍스트를 바탕으로 답변
-    @Transactional(readOnly = true)
+    // 컨텍스트 조회만 트랜잭션으로 묶고, AI 응답을 기다리는 동안에는 DB 커넥션을 붙잡지 않는다.
     public ChatResponseDto chat(String email, Long novelId, String message) {
-        User user = findUserByEmail(email);
-        Novel novel = findNovelById(novelId);
-        validateOwner(novel, user);
+        ChatTarget target = transactionTemplate.execute(status -> {
+            User user = findUserByEmail(email);
+            Novel novel = findNovelById(novelId);
+            validateOwner(novel, user);
 
-        NovelAiContext context = novelAiContextService.buildForChat(novel);
+            NovelAiContext context = novelAiContextService.buildForChat(novel);
+            return new ChatTarget(user.getId(), buildContext(novel, context, message));
+        });
 
-        log.info("Chat request. novelId={}, userId={}", novelId, user.getId());
-        String input = buildContext(novel, context, message);
-        // 분당 Rate Limit → 하루 사용량 제한 순으로 검사한 뒤에만 OpenAI를 호출한다.
-        aiRateLimitService.checkAndRecord(user.getId());
-        aiUsageService.checkAndIncrement(user.getId(), AiFeatureType.AI_CHAT);
-        String answer = openAiService.generateText(CHAT_INSTRUCTIONS, input, chatMaxOutputTokens);
+        log.info("Chat request. novelId={}, userId={}", novelId, target.userId());
+        // 분당 Rate Limit → 이용권 1회 예약 → AI 호출. 실패하면 예약한 이용권을 되돌린다.
+        String answer = aiExecutor.run(AiFeatureType.AI_CHAT, target.userId(), novelId, null,
+                () -> AiExtractionExecutor.callAi(
+                        () -> openAiService.generateText(CHAT_INSTRUCTIONS, target.input(), chatMaxOutputTokens)));
 
         return new ChatResponseDto(answer);
+    }
+
+    private record ChatTarget(Long userId, String input) {
     }
 
     // 챗봇 섹션 상단에 표시할 데이터 현황 조회 — 전체 데이터 로드 없이 count 쿼리만 실행

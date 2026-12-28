@@ -13,6 +13,7 @@ import org.example.domain.user.dto.UserInfoResponseDto;
 import org.example.domain.user.entity.Provider;
 import org.example.domain.user.entity.User;
 import org.example.domain.user.policy.UserRejoinPolicy;
+import org.example.domain.user.policy.WelcomeBenefitPolicy;
 import org.example.domain.user.repository.UserRepository;
 import org.example.global.exception.BusinessException;
 import org.example.global.exception.ErrorCode;
@@ -34,6 +35,7 @@ public class UserService {
     private final JwtTokenProvider jwtTokenProvider;
     private final EmailVerificationService emailVerificationService;
     private final UserRejoinPolicy userRejoinPolicy;
+    private final WelcomeBenefitPolicy welcomeBenefitPolicy;
 
     @Transactional
     public void signup(SignupRequestDto dto) {
@@ -59,6 +61,7 @@ public class UserService {
                 .provider(Provider.LOCAL)
                 .build();
 
+        welcomeBenefitPolicy.grant(user); // 가입일 포함 30일간 확대된 AI 이용권
         userRepository.save(user);
         emailVerificationService.consume(dto.getEmail()); // 인증번호 재사용 방지
         log.info("User registered. userId={}", user.getId());
