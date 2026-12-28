@@ -43,7 +43,7 @@ MainLayout (기존 상단 바 — 변경 없음, 콘텐츠 래퍼만 하위 레�
 | `/novels/:novelId` | NovelLayout | 없음(작품 홈 — 4개 메뉴 모두 비활성) |
 | `/novels/:novelId/episodes`, `/episodes/new` | NovelLayout | 회차 관리 |
 | `/episodes/:episodeId` (상세·수정·요약·추출·모순 탐지) | NovelLayout | 회차 관리 |
-| `/episodes/:episodeId/character-review`, `/world-setting-review` | NovelLayout | 회차 관리 |
+| `/episodes/:episodeId/character-review`, `/world-setting-review` | NovelLayout | 회차 관리 (메뉴 바 숨김) |
 | `/novels/:novelId/memos`, `/memos/new`, `/memos/:memoId` | NovelLayout | 메모 관리 |
 | `/novels/:novelId/characters` | NovelLayout | 인물 관리 |
 | `/novels/:novelId/world-settings` | NovelLayout | 세계관 관리 |
@@ -110,6 +110,7 @@ MainLayout (기존 상단 바 — 변경 없음, 콘텐츠 래퍼만 하위 레�
 - 회차 작성/수정 화면에서는 좌측 공통 메뉴 바를 **렌더링하지 않는다**(시각적으로만 숨기는 것이 아니라 DOM에서 제외 → 폭이 남지 않음).
   `.novel-layout.sidebar-hidden`에서는 breakout 폭 보정 변수(`--novel-sidebar-space`)도 0이 된다.
 - 숨김 조건
+  - 인물/세계관 추출 결과 검토 `/episodes/:episodeId/character-review`, `/world-setting-review`: 회차 작성과 같은 라우트 handle 방식. 검토 완료 화면까지 숨기고, 회차 상세나 관리 화면으로 이동하면 다시 표시
   - 회차 작성 `/novels/:novelId/episodes/new`: 라우트 `handle.hideNovelSidebar: true` (URL 직접 접근·새로고침에도 처음부터 숨김)
   - 회차 수정: 별도 URL 없이 `/episodes/:episodeId` 안의 편집 상태이므로, 작업공간 컴포넌트(`EpisodeWorkspace`)가
     마운트되어 있는 동안 `useHideNovelSidebar()`(useLayoutEffect — 그려지기 전에 적용, 깜빡임 없음)로 레이아웃에 숨김을 요청한다.
@@ -145,7 +146,7 @@ MainLayout (기존 상단 바 — 변경 없음, 콘텐츠 래퍼만 하위 레�
   (기존 "← 작품으로"·상단 로고로 이동할 때와 같은 동작).
 
 ## 반응형 / 다크 모드
-- **회차 작성/수정 화면은 모든 화면 크기에서 좌측 메뉴 바를 숨긴다**(위 "집필 전용 레이아웃" 참고).
+- **회차 작성/수정, 추출 결과 검토 화면은 모든 화면 크기에서 좌측 메뉴 바를 숨긴다**(위 "집필 전용 레이아웃" 참고).
 - **1080px 이상(데스크톱)**: 좌측 세로 메뉴 바(폭 200px), 상단 바(64px) 아래에 `position: sticky`로 붙어 긴 페이지를 스크롤해도 항상 보인다.
 - **1080px 미만**: 메뉴 바가 콘텐츠 위의 가로 한 줄 메뉴로 바뀐다(넘치면 가로 스크롤, sticky 아님 — 회차 작성 화면의 하단/오버레이 메뉴와 겹치지 않도록).
   1080px 미만에서는 콘텐츠 영역 폭이 기존과 같으므로 기존 반응형 규칙(880px, 480px)이 그대로 동작한다.

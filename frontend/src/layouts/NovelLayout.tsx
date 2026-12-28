@@ -8,7 +8,7 @@ import type { NovelLayoutContext } from '../hooks/useNovelLayout';
 
 interface RouteHandle {
   novelSection?: NovelSection;
-  // 회차 작성처럼 URL만으로 집필 전용 화면임을 알 수 있는 라우트 — 좌측 메뉴 바를 처음부터 숨긴다
+  // 회차 작성, 추출 결과 검토처럼 URL만으로 집중 화면임을 알 수 있는 라우트 — 좌측 메뉴 바를 처음부터 숨긴다
   hideNovelSidebar?: boolean;
 }
 
@@ -77,8 +77,8 @@ export default function NovelLayout() {
   const activeSection = leafHandle?.novelSection ?? null;
   const isHome = urlNovelId !== null && activeSection === null;
 
-  // ── 좌측 메뉴 바 숨김(회차 작성/수정 집필 화면) ──
-  // 회차 작성: 라우트 handle로 판단. 회차 수정: URL이 없는 편집 상태라 EpisodeWorkspace가 마운트되어 있는 동안 요청한다.
+  // ── 좌측 메뉴 바 숨김(회차 작성/수정, 추출 결과 검토 화면) ──
+  // 회차 작성·추출 결과 검토: 라우트 handle로 판단. 회차 수정: URL이 없는 편집 상태라 EpisodeWorkspace가 마운트되어 있는 동안 요청한다.
   const [hideRequests, setHideRequests] = useState(0);
   const hideSidebar = useCallback(() => {
     setHideRequests((n) => n + 1);
